@@ -1,0 +1,6 @@
+{
+  "name": "BT Mic Recorder",
+  "description": "Record voice audio via connected Bluetooth headset or earbuds microphone over HFP/SCO so earbuds' ANC and voice-focus processing remain active.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
