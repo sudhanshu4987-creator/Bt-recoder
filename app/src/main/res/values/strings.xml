@@ -1,77 +1,38 @@
 <resources>
     <string name="app_name">BT Mic Recorder</string>
-    <string name="app_subtitle">HFP / SCO Studio Capture</string>
+    <string name="qs_tile_label">Bluetooth Mic</string>
 
-    <!-- Navigation -->
-    <string name="nav_recorder">Recorder</string>
-    <string name="nav_recordings">Recordings</string>
+    <!-- System Mic Foreground Notification -->
+    <string name="sysmic_channel_name">System Bluetooth Mic</string>
+    <string name="sysmic_channel_desc">Keeps Bluetooth HFP/SCO microphone routing active for other apps with a quick ON/OFF toggle.</string>
+    <string name="sysmic_notif_title_on">Bluetooth Mic ON · %1$s</string>
+    <string name="sysmic_notif_title_connecting">Connecting Bluetooth Mic…</string>
+    <string name="sysmic_notif_title_off">Bluetooth Mic OFF</string>
+    <string name="sysmic_notif_body_on">Using Bluetooth mic (SCO active). Other apps can capture freely.</string>
+    <string name="sysmic_notif_body_waiting">Using phone mic · Waiting for earbuds to reconnect.</string>
+    <string name="sysmic_notif_body_off">Using phone mic · Tap Turn ON to route Bluetooth earbuds.</string>
+    <string name="sysmic_action_turn_off">Turn OFF</string>
+    <string name="sysmic_action_turn_on">Turn ON</string>
 
-    <!-- HFP Quality Notice -->
-    <string name="hfp_quality_note">Audio quality is limited to 8/16 kHz by Bluetooth HFP.</string>
-    <string name="hfp_anc_hint">Keeps earbuds ANC &amp; voice-focus DSP active over SCO.</string>
-
-    <!-- Connection Status -->
-    <string name="sco_status_connected">SCO Connected</string>
-    <string name="sco_status_connecting">Connecting SCO…</string>
-    <string name="sco_status_disconnected">SCO Disconnected</string>
-    <string name="sco_status_unavailable">No BT Mic Found</string>
-
-    <!-- Device Picker -->
-    <string name="section_bt_device">Bluetooth Input Device</string>
-    <string name="refresh_devices">Refresh devices</string>
-    <string name="no_bt_device_title">No Bluetooth headset detected</string>
-    <string name="no_bt_device_body">Pair and connect your Bluetooth earbuds or headset with Hands-Free (Calls) audio enabled to record from its microphone.</string>
-    <string name="open_bluetooth_settings">Bluetooth Settings</string>
-    <string name="device_type_sco">BT HFP / SCO</string>
-    <string name="device_type_ble">BT LE Audio</string>
-    <string name="device_type_hearing_aid">BT Hearing Aid</string>
-    <string name="device_selected">Selected</string>
-
-    <!-- Permissions -->
-    <string name="permissions_required_title">Permissions Needed</string>
-    <string name="permissions_required_body">BT Mic Recorder needs Microphone access to record audio and Nearby Devices (Bluetooth) access to route your earbuds\' HFP/SCO microphone.</string>
-    <string name="permissions_grant_action">Grant Permissions</string>
-    <string name="permissions_open_settings">Open Settings</string>
-    <string name="permissions_denied_snackbar">Microphone and Bluetooth permissions are required to record.</string>
-
-    <!-- Controls & Telemetry -->
-    <string name="action_start_recording">Start Recording</string>
-    <string name="action_stop_recording">Stop Recording</string>
-    <string name="state_connecting">Opening SCO Link…</string>
-    <string name="state_recording">Recording Live</string>
-    <string name="state_saving">Finalizing WAV…</string>
-    <string name="state_ready">Ready to Record</string>
-    <string name="meter_label">INPUT LEVEL</string>
-    <string name="meter_idle_hint">Peak dBFS meter activates during SCO capture</string>
-
-    <!-- Recordings List -->
-    <string name="recordings_header">Saved Recordings</string>
-    <string name="recordings_folder_hint">Music/BTRecordings · PCM 16-bit WAV</string>
-    <string name="recordings_empty_title">No recordings yet</string>
-    <string name="recordings_empty_body">Connect Bluetooth earbuds and tap the record button. Your WAV recordings appear here with instant playback and sharing.</string>
-    <string name="action_play">Play recording</string>
-    <string name="action_pause">Pause playback</string>
-    <string name="action_share">Share recording</string>
-    <string name="action_delete">Delete recording</string>
-    <string name="share_chooser_title">Share BT Recording</string>
-    <string name="delete_dialog_title">Delete Recording?</string>
-    <string name="delete_dialog_body">This will permanently delete \"%1$s\" from Music/BTRecordings.</string>
-    <string name="action_cancel">Cancel</string>
-    <string name="action_confirm_delete">Delete</string>
-
-    <!-- Foreground Notification -->
+    <!-- Record Mode Foreground Notification -->
     <string name="notification_channel_name">Bluetooth Mic Recording</string>
-    <string name="notification_channel_desc">Shows active recording status and Stop control while recording with screen off.</string>
+    <string name="notification_channel_desc">Shows active WAV recording status and Stop control while recording with screen off.</string>
     <string name="notification_title_recording">Recording via %1$s</string>
     <string name="notification_title_connecting">Connecting to %1$s…</string>
     <string name="notification_body_format">%1$s · %2$d kHz Mono WAV</string>
     <string name="notification_action_stop">Stop</string>
 
-    <!-- Status Messages -->
+    <!-- Status & Service Messages -->
+    <string name="sco_status_connecting">Connecting SCO…</string>
+    <string name="permissions_denied_snackbar">Microphone and Bluetooth permissions are required.</string>
     <string name="msg_recording_saved">Saved %1$s</string>
-    <string name="msg_bt_disconnected_saved">Bluetooth device disconnected — recording saved safely (%1$s).</string>
-    <string name="msg_sco_timeout">Could not establish Bluetooth SCO link. Ensure earbuds are worn and Calls audio is enabled.</string>
-    <string name="msg_no_device_selected">Select a connected Bluetooth headset first.</string>
-    <string name="msg_audio_record_failed">Could not initialize Bluetooth AudioRecord at 16 kHz or 8 kHz.</string>
-    <string name="msg_playback_error">Unable to play this recording.</string>
+    <string name="msg_bt_disconnected_saved">Earbuds disconnected — recording saved safely (%1$s).</string>
+    <string name="msg_sco_timeout">Could not open Bluetooth SCO link. Ensure earbuds are worn and Calls audio is enabled.</string>
+    <string name="msg_no_device_selected">Connect Bluetooth earbuds first.</string>
+    <string name="msg_audio_record_failed">Could not initialize AudioRecord at 16 kHz or 8 kHz.</string>
+    <string name="msg_playback_error">Unable to play audio.</string>
+    <string name="share_chooser_title">Share BT Recording</string>
+    <string name="qs_subtitle_bt">Using BT mic</string>
+    <string name="qs_subtitle_phone">Using phone mic</string>
+    <string name="qs_subtitle_connecting">Connecting SCO…</string>
 </resources>

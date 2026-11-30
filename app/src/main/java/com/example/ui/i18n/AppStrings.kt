@@ -1,0 +1,338 @@
+package com.example.ui.i18n
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import com.example.data.AppLanguage
+import java.util.Locale
+
+@Immutable
+data class UiStrings(
+    // Tabs
+    val tabHome: String,
+    val tabRecord: String,
+    val tabSettings: String,
+
+    // Titles
+    val titleHome: String,
+    val titleRecord: String,
+    val titleSettings: String,
+
+    // Master Switch (Bilingual Hindi + English on Home)
+    val masterOnTitle: String,
+    val masterOffTitle: String,
+    val masterConnectingTitle: String,
+    val usingBluetoothMic: String,
+    val usingPhoneMic: String,
+    val noEarbudsConnected: String,
+    val scoConnected: String,
+    val scoConnecting: String,
+    val scoDisconnected: String,
+
+    // Home Quick Controls & Help
+    val sectionRouting: String,
+    val rowSelectedEarbuds: String,
+    val rowAutoEnable: String,
+    val rowAutoEnableSubtitle: String,
+    val notSelected: String,
+    val tapToChooseEarbuds: String,
+    val bluetoothSettings: String,
+    val quickTileHint: String,
+    val helpNoteTitle: String,
+    val helpNoteEnglish: String,
+    val helpNoteHindi: String,
+
+    // Earbud Picker Sheet
+    val sheetTitleEarbuds: String,
+    val sheetConnectedSection: String,
+    val sheetPairedSection: String,
+    val sheetEmptyTitle: String,
+    val sheetEmptyBody: String,
+    val sheetConnectedTag: String,
+    val sheetPairedTag: String,
+    val sheetAnyDevice: String,
+    val refresh: String,
+
+    // Record Tab
+    val recReady: String,
+    val recConnecting: String,
+    val recLive: String,
+    val recSaving: String,
+    val recStartCd: String,
+    val recStopCd: String,
+    val recSavedSection: String,
+    val recFolderSubtitle: String,
+    val recEmptyTitle: String,
+    val recEmptyBody: String,
+    val recDeleteAction: String,
+    val recDeleteDialogTitle: String,
+    val recDeleteDialogBodyPrefix: String,
+    val recCancel: String,
+    val recShare: String,
+    val recPlay: String,
+    val recPause: String,
+    val recSystemMicPausedNote: String,
+
+    // Settings Tab
+    val settingsSectionAuto: String,
+    val settingsSectionTest: String,
+    val settingsSectionSystem: String,
+    val settingsSectionLanguage: String,
+    val settingsStartOnBoot: String,
+    val settingsStartOnBootSub: String,
+    val settingsBatteryTitle: String,
+    val settingsBatteryUnrestricted: String,
+    val settingsBatteryOptimized: String,
+    val settingsPermissionsTitle: String,
+    val settingsPermissionsOk: String,
+    val settingsPermissionsMissing: String,
+    val settingsLanguageLabel: String,
+    val langSystem: String,
+    val langEnglish: String,
+    val langHindi: String,
+
+    // 5-Second Mic Test
+    val testTitle: String,
+    val testSubtitle: String,
+    val testButtonStart: String,
+    val testButtonStop: String,
+    val testRecordingProgress: String,
+    val testPlayingBack: String,
+    val testSourceBt: String,
+    val testSourcePhone: String,
+
+    // Permissions Dialog / Card
+    val permCardTitle: String,
+    val permCardBody: String,
+    val permGrant: String,
+    val permOpenSettings: String,
+
+    // Onboarding (3 pages)
+    val onboardSkip: String,
+    val onboardNext: String,
+    val onboardGrantAndStart: String,
+    val onboardPage1Title: String,
+    val onboardPage1Body: String,
+    val onboardPage2Title: String,
+    val onboardPage2Body: String,
+    val onboardPage3Title: String,
+    val onboardPage3Body: String,
+    val onboardPermMic: String,
+    val onboardPermBt: String,
+    val onboardPermNotif: String,
+)
+
+private val EnglishStrings = UiStrings(
+    tabHome = "Home",
+    tabRecord = "Record",
+    tabSettings = "Settings",
+
+    titleHome = "Bluetooth Mic",
+    titleRecord = "Record",
+    titleSettings = "Settings",
+
+    masterOnTitle = "ब्लूटूथ माइक चालू / Bluetooth Mic ON",
+    masterOffTitle = "ब्लूटूथ माइक बंद / Bluetooth Mic OFF",
+    masterConnectingTitle = "कनेक्ट हो रहा है… / Connecting SCO…",
+    usingBluetoothMic = "Using Bluetooth mic",
+    usingPhoneMic = "Using phone mic",
+    noEarbudsConnected = "No earbuds connected",
+    scoConnected = "SCO Connected",
+    scoConnecting = "Connecting SCO…",
+    scoDisconnected = "SCO Disconnected",
+
+    sectionRouting = "EARBUDS & ROUTING",
+    rowSelectedEarbuds = "Preferred Earbuds",
+    rowAutoEnable = "Auto-enable when my earbuds connect",
+    rowAutoEnableSubtitle = "Switches automatically on connect & returns to phone mic on disconnect",
+    notSelected = "Auto / Any connected",
+    tapToChooseEarbuds = "Choose from paired devices",
+    bluetoothSettings = "Bluetooth Settings",
+    quickTileHint = "Tip: Add the Bluetooth Mic Quick Settings tile or use the notification button to toggle anytime.",
+    helpNoteTitle = "How System Mic Works / जानकारी",
+    helpNoteEnglish = "Works with apps that use Android's communication audio. Audio quality is limited to 8/16 kHz by Bluetooth. If an app still uses the phone mic, switch it to the Bluetooth mic inside that app's settings.",
+    helpNoteHindi = "यह उन ऐप्स के साथ काम करता है जो Android के कम्युनिकेशन ऑडियो का उपयोग करते हैं। ब्लूटूथ के कारण ऑडियो क्वालिटी 8/16 kHz तक सीमित रहती है। यदि कोई ऐप फिर भी फोन का माइक इस्तेमाल करे, तो उस ऐप की सेटिंग्स में जाकर ब्लूटूथ माइक चुनें।",
+
+    sheetTitleEarbuds = "Select Earbuds",
+    sheetConnectedSection = "CONNECTED NOW",
+    sheetPairedSection = "PAIRED DEVICES",
+    sheetEmptyTitle = "No Bluetooth earbuds found",
+    sheetEmptyBody = "Pair and connect your earbuds in Android Bluetooth settings with Calls (Hands-Free) audio enabled.",
+    sheetConnectedTag = "Connected",
+    sheetPairedTag = "Paired",
+    sheetAnyDevice = "Any Connected Bluetooth Mic",
+    refresh = "Refresh",
+
+    recReady = "Tap to Record WAV",
+    recConnecting = "Opening SCO Link…",
+    recLive = "Recording via Bluetooth Mic",
+    recSaving = "Saving WAV…",
+    recStartCd = "Start WAV recording",
+    recStopCd = "Stop WAV recording",
+    recSavedSection = "SAVED RECORDINGS",
+    recFolderSubtitle = "Music/BTRecordings · Swipe left to delete",
+    recEmptyTitle = "No recordings yet",
+    recEmptyBody = "Tap the red button above to record a mono 16-bit WAV file directly from your Bluetooth earbuds.",
+    recDeleteAction = "Delete",
+    recDeleteDialogTitle = "Delete Recording?",
+    recDeleteDialogBodyPrefix = "Permanently remove",
+    recCancel = "Cancel",
+    recShare = "Share",
+    recPlay = "Play",
+    recPause = "Pause",
+    recSystemMicPausedNote = "WAV Mode captures locally to Music/BTRecordings.",
+
+    settingsSectionAuto = "AUTOMATION",
+    settingsSectionTest = "MIC SOURCE TEST",
+    settingsSectionSystem = "SYSTEM & PERMISSIONS",
+    settingsSectionLanguage = "LANGUAGE / भाषा",
+    settingsStartOnBoot = "Start service on boot",
+    settingsStartOnBootSub = "Prepare Bluetooth mic routing after restarting phone",
+    settingsBatteryTitle = "Battery Optimization",
+    settingsBatteryUnrestricted = "Unrestricted",
+    settingsBatteryOptimized = "Tap to allow background",
+    settingsPermissionsTitle = "App Permissions",
+    settingsPermissionsOk = "All granted",
+    settingsPermissionsMissing = "Action needed",
+    settingsLanguageLabel = "App Language",
+    langSystem = "System",
+    langEnglish = "English",
+    langHindi = "हिंदी",
+
+    testTitle = "5-Second Mic Check",
+    testSubtitle = "Records 5s with the active mic route and plays it back so you can verify earbuds vs phone mic.",
+    testButtonStart = "Test Mic (5s)",
+    testButtonStop = "Stop Test",
+    testRecordingProgress = "Recording sample…",
+    testPlayingBack = "Playing back your recording…",
+    testSourceBt = "Captured via Bluetooth Mic",
+    testSourcePhone = "Captured via Phone Mic",
+
+    permCardTitle = "Permissions Required",
+    permCardBody = "Allow Nearby Devices (Bluetooth), Microphone, and Notifications so Bluetooth Mic can route audio reliably.",
+    permGrant = "Allow Permissions",
+    permOpenSettings = "Open Settings",
+
+    onboardSkip = "Skip",
+    onboardNext = "Continue",
+    onboardGrantAndStart = "Allow & Get Started",
+    onboardPage1Title = "Use Your Earbuds Mic Everywhere",
+    onboardPage1Body = "Keep your Bluetooth HFP/SCO link open so CapCut, WhatsApp, screen recorders, and voice apps use your earbuds' ANC microphone.",
+    onboardPage2Title = "Hands-Free Auto Routing",
+    onboardPage2Body = "Pick your earbuds once. Routing turns on automatically when they connect and snaps right back to your phone mic when disconnected.",
+    onboardPage3Title = "Quick Permission Setup",
+    onboardPage3Body = "To route Bluetooth audio and run reliably with the screen off, Android needs three permissions:",
+    onboardPermMic = "Microphone — for Record Mode & 5-second mic test",
+    onboardPermBt = "Nearby Devices — to connect & switch your Bluetooth earbuds",
+    onboardPermNotif = "Notifications — to show the quick ON/OFF bar control",
+)
+
+private val HindiStrings = EnglishStrings.copy(
+    tabHome = "होम",
+    tabRecord = "रिकॉर्ड",
+    tabSettings = "सेटिंग्स",
+
+    titleHome = "ब्लूटूथ माइक",
+    titleRecord = "रिकॉर्डिंग",
+    titleSettings = "सेटिंग्स",
+
+    masterOnTitle = "ब्लूटूथ माइक चालू / Bluetooth Mic ON",
+    masterOffTitle = "ब्लूटूथ माइक बंद / Bluetooth Mic OFF",
+    masterConnectingTitle = "कनेक्ट हो रहा है… / Connecting SCO…",
+    usingBluetoothMic = "ब्लूटूथ माइक उपयोग में · Using Bluetooth mic",
+    usingPhoneMic = "फोन माइक उपयोग में · Using phone mic",
+    noEarbudsConnected = "कोई ईयरबड्स कनेक्ट नहीं हैं",
+    scoConnected = "SCO कनेक्टेड",
+    scoConnecting = "SCO कनेक्ट हो रहा है…",
+    scoDisconnected = "SCO डिस्कनेक्टेड",
+
+    sectionRouting = "ईयरबड्स और राउटिंग",
+    rowSelectedEarbuds = "पसंदीदा ईयरबड्स",
+    rowAutoEnable = "ईयरबड्स कनेक्ट होने पर अपने आप चालू करें",
+    rowAutoEnableSubtitle = "कनेक्ट होते ही ब्लूटूथ माइक चालू और डिस्कनेक्ट पर तुरंत फोन माइक",
+    notSelected = "कोई भी कनेक्टेड ईयरबड्स",
+    tapToChooseEarbuds = "पेयर्ड डिवाइस में से चुनें",
+    bluetoothSettings = "ब्लूटूथ सेटिंग्स",
+    quickTileHint = "टिप: ऐप खोले बिना चालू/बंद करने के लिए Quick Settings टाइल या नोटिफिकेशन बटन का उपयोग करें।",
+    helpNoteTitle = "जानकारी / How System Mic Works",
+
+    sheetTitleEarbuds = "ईयरबड्स चुनें",
+    sheetConnectedSection = "अभी कनेक्टेड",
+    sheetPairedSection = "पेयर्ड डिवाइस",
+    sheetEmptyTitle = "कोई ब्लूटूथ ईयरबड्स नहीं मिले",
+    sheetEmptyBody = "कृपया Android ब्लूटूथ सेटिंग्स में अपने ईयरबड्स कनेक्ट करें और Calls (Hands-Free) ऑडियो चालू रखें।",
+    sheetConnectedTag = "कनेक्टेड",
+    sheetPairedTag = "पेयर्ड",
+    sheetAnyDevice = "कोई भी कनेक्टेड ब्लूटूथ माइक",
+    refresh = "रिफ्रेश",
+
+    recReady = "WAV रिकॉर्ड करने के लिए टैप करें",
+    recConnecting = "SCO लिंक खुल रहा है…",
+    recLive = "ब्लूटूथ माइक से रिकॉर्डिंग चालू",
+    recSaving = "WAV सेव हो रही है…",
+    recSavedSection = "सेव की गई रिकॉर्डिंग्स",
+    recFolderSubtitle = "Music/BTRecordings · हटाने के लिए बाएं स्वाइप करें",
+    recEmptyTitle = "अभी कोई रिकॉर्डिंग नहीं है",
+    recEmptyBody = "अपने ब्लूटूथ ईयरबड्स से सीधे 16-bit WAV रिकॉर्ड करने के लिए ऊपर लाल बटन दबाएँ।",
+    recDeleteAction = "हटाएँ",
+    recDeleteDialogTitle = "रिकॉर्डिंग हटाएँ?",
+    recDeleteDialogBodyPrefix = "हमेशा के लिए हटाएँ",
+    recCancel = "रद्द करें",
+    recShare = "शेयर",
+    recPlay = "चलाएँ",
+    recPause = "रोकें",
+    recSystemMicPausedNote = "WAV मोड Music/BTRecordings में लोकल फाइल सेव करता है।",
+
+    settingsSectionAuto = "ऑटोमेशन",
+    settingsSectionTest = "माइक सोर्स टेस्ट",
+    settingsSectionSystem = "सिस्टम और अनुमतियाँ",
+    settingsSectionLanguage = "भाषा / LANGUAGE",
+    settingsStartOnBoot = "फोन रीस्टार्ट पर सर्विस चालू करें",
+    settingsStartOnBootSub = "बूट होने के बाद ब्लूटूथ माइक राउटिंग तैयार रखें",
+    settingsBatteryTitle = "बैटरी ऑप्टिमाइज़ेशन",
+    settingsBatteryUnrestricted = "असीमित (Unrestricted)",
+    settingsBatteryOptimized = "बैकग्राउंड अनुमति दें",
+    settingsPermissionsTitle = "ऐप अनुमतियाँ",
+    settingsPermissionsOk = "सभी अनुमत हैं",
+    settingsPermissionsMissing = "अनुमति आवश्यक",
+    settingsLanguageLabel = "ऐप की भाषा",
+
+    testTitle = "5-सेकंड माइक जाँच",
+    testSubtitle = "अभी सक्रिय माइक से 5 सेकंड रिकॉर्ड करके तुरंत चलाएगा ताकि आप ब्लूटूथ बनाम फोन माइक की जाँच कर सकें।",
+    testButtonStart = "माइक टेस्ट (5 सेकंड)",
+    testButtonStop = "टेस्ट रोकें",
+    testRecordingProgress = "सैंपल रिकॉर्ड हो रहा है…",
+    testPlayingBack = "आपकी रिकॉर्डिंग चल रही है…",
+    testSourceBt = "ब्लूटूथ माइक से रिकॉर्ड किया गया",
+    testSourcePhone = "फोन माइक से रिकॉर्ड किया गया",
+
+    permCardTitle = "अनुमतियाँ आवश्यक हैं",
+    permCardBody = "ब्लूटूथ माइक को सही से चलाने के लिए Microphone, Nearby Devices और Notifications की अनुमति दें।",
+    permGrant = "अनुमति दें",
+    permOpenSettings = "सेटिंग्स खोलें",
+
+    onboardSkip = "छोड़ें",
+    onboardNext = "आगे बढ़ें",
+    onboardGrantAndStart = "अनुमति दें और शुरू करें",
+    onboardPage1Title = "हर ऐप में अपने ईयरबड्स का माइक इस्तेमाल करें",
+    onboardPage1Body = "ब्लूटूथ HFP/SCO लिंक खुला रखें ताकि CapCut, WhatsApp, स्क्रीन रिकॉर्डर और वॉइस ऐप्स आपके ईयरबड्स के ANC माइक से रिकॉर्ड करें।",
+    onboardPage2Title = "ऑटोमैटिक हैंड्स-फ़्री स्विचिंग",
+    onboardPage2Body = "अपने ईयरबड्स एक बार चुनें। कनेक्ट होते ही ब्लूटूथ माइक अपने आप चालू हो जाएगा और डिस्कनेक्ट होते ही तुरंत फोन माइक पर वापस आ जाएगा।",
+    onboardPage3Title = "त्वरित अनुमति सेटअप",
+    onboardPage3Body = "स्क्रीन बंद होने पर भी ब्लूटूथ माइक चलाने के लिए Android को इन तीन अनुमतियों की आवश्यकता है:",
+    onboardPermMic = "माइक्रोफ़ोन — WAV रिकॉर्ड मोड और 5-सेकंड टेस्ट के लिए",
+    onboardPermBt = "नियरबाय डिवाइस — ब्लूटूथ ईयरबड्स कनेक्ट व राउट करने के लिए",
+    onboardPermNotif = "नोटिफिकेशन — क्विक चालू/बंद कंट्रोल दिखाने के लिए",
+)
+
+@Composable
+fun rememberUiStrings(language: AppLanguage): UiStrings {
+    val systemIsHindi = Locale.getDefault().language.equals("hi", ignoreCase = true)
+    return remember(language, systemIsHindi) {
+        when (language) {
+            AppLanguage.HINDI -> HindiStrings
+            AppLanguage.ENGLISH -> EnglishStrings
+            AppLanguage.SYSTEM -> if (systemIsHindi) HindiStrings else EnglishStrings
+        }
+    }
+}

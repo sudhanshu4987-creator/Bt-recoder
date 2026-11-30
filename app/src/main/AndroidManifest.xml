@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Microphone capture -->
+    <!-- Microphone capture (Record Mode & 5s Mic Test) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Audio routing and Bluetooth SCO control -->
@@ -18,12 +18,17 @@
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
 
-    <!-- Foreground service for screen-off microphone recording -->
+    <!-- Foreground services: System Mic Mode (connectedDevice) + Record Mode (microphone) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!-- Notification visibility on Android 13+ (API 33+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Optional start-on-boot and battery optimization exemption -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <uses-feature
         android:name="android.hardware.microphone"
@@ -54,11 +59,47 @@
             </intent-filter>
         </activity>
 
+        <!-- System Mic Mode Foreground Service (keeps SCO/HFP open without holding AudioRecord) -->
+        <service
+            android:name=".service.SystemMicService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- Secondary WAV Record Mode Foreground Service -->
         <service
             android:name=".service.RecorderService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Quick Settings Tile for instant ON/OFF toggle -->
+        <service
+            android:name=".service.BtMicTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_mic_tile"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Auto-enable on earbuds ACL connect/disconnect and optional boot start -->
+        <receiver
+            android:name=".receiver.BluetoothAutoReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

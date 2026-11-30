@@ -1,9 +1,13 @@
 package com.example.audio
 
+import android.Manifest
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -41,17 +45,28 @@ data class BtInputDevice(
             type == AudioDeviceInfo.TYPE_HEARING_AID
 }
 
+data class PairedBtDevice(
+    val name: String,
+    val address: String,
+    val isConnectedNow: Boolean,
+)
+
 /**
- * Manages Bluetooth HFP/SCO device discovery, audio routing, and live SCO state monitoring
- * across Android 8.0 (API 26) through Android 15/16.
+ * Manages Bluetooth HFP/SCO device discovery, paired device enumeration,
+ * audio routing (Android 12+ setCommunicationDevice & legacy startBluetoothSco),
+ * and live connect/disconnect monitoring across Android 8.0–15+.
  */
 class BluetoothAudioHelper(private val context: Context) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val _availableDevices = MutableStateFlow<List<BtInputDevice>>(emptyList())
     val availableDevices: StateFlow<List<BtInputDevice>> = _availableDevices.asStateFlow()
+
+    private val _pairedDevices = MutableStateFlow<List<PairedBtDevice>>(emptyList())
+    val pairedDevices: StateFlow<List<PairedBtDevice>> = _pairedDevices.asStateFlow()
 
     private val _scoState = MutableStateFlow(ScoConnectionState.DISCONNECTED)
     val scoState: StateFlow<ScoConnectionState> = _scoState.asStateFlow()
@@ -66,19 +81,25 @@ class BluetoothAudioHelper(private val context: Context) {
     private var scoConnectDeferred: CompletableDeferred<Boolean>? = null
 
     @Volatile
-    private var previousAudioMode: Int = AudioManager.MODE_NORMAL
-
-    @Volatile
     private var isScoSessionActive: Boolean = false
 
     @Volatile
     private var isMonitoring: Boolean = false
 
     var onActiveDeviceDisconnected: (() -> Unit)? = null
+    var onBluetoothDeviceAdded: ((BtInputDevice) -> Unit)? = null
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-            refreshDevices()
+            val updated = refreshDevices()
+            val addedBt = addedDevices
+                ?.firstOrNull { isBluetoothMicType(it.type) }
+                ?.let { info ->
+                    updated.firstOrNull { it.id == info.id } ?: info.toBtInputDevice()
+                }
+            if (addedBt != null) {
+                onBluetoothDeviceAdded?.invoke(addedBt)
+            }
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
@@ -93,7 +114,7 @@ class BluetoothAudioHelper(private val context: Context) {
             refreshDevices()
 
             if (isScoSessionActive && (wasActiveRemoved || _availableDevices.value.isEmpty())) {
-                Log.w(TAG, "Active Bluetooth microphone disconnected mid-session")
+                Log.w(TAG, "Active Bluetooth microphone disconnected")
                 _scoState.value = ScoConnectionState.DISCONNECTED
                 scoConnectDeferred?.complete(false)
                 onActiveDeviceDisconnected?.invoke()
@@ -125,8 +146,6 @@ class BluetoothAudioHelper(private val context: Context) {
                     val wasConnected = _scoState.value == ScoConnectionState.CONNECTED
                     _scoState.value = ScoConnectionState.DISCONNECTED
                     if (isScoSessionActive && wasConnected) {
-                        // On API 31+, BLE headsets may not use legacy SCO broadcasts; only trigger
-                        // disconnect if communicationDevice is also gone or on legacy SCO.
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
                             !isCurrentCommunicationDeviceBluetooth()
                         ) {
@@ -193,10 +212,8 @@ class BluetoothAudioHelper(private val context: Context) {
     }
 
     /**
-     * Queries available Bluetooth headset/earbuds input devices using:
-     * - Android 12+ (API 31+): AudioManager.getAvailableCommunicationDevices() merged with
-     *   getDevices(GET_DEVICES_INPUTS)
-     * - Android 8-11 (API 26-30): AudioManager.getDevices(GET_DEVICES_INPUTS)
+     * Refreshes both currently connected Bluetooth input/communication audio devices
+     * and bonded (paired) Bluetooth audio devices.
      */
     fun refreshDevices(): List<BtInputDevice> {
         val discovered = linkedMapOf<String, BtInputDevice>()
@@ -225,7 +242,72 @@ class BluetoothAudioHelper(private val context: Context) {
 
         val list = discovered.values.toList()
         _availableDevices.value = list
+        _pairedDevices.value = queryPairedBluetoothDevices(list)
         return list
+    }
+
+    fun findMatchingInputDevice(
+        preferredAddress: String?,
+        preferredName: String?,
+    ): BtInputDevice? {
+        val devices = refreshDevices()
+        if (devices.isEmpty()) return null
+
+        if (!preferredAddress.isNullOrBlank()) {
+            devices.firstOrNull {
+                it.address.equals(preferredAddress, ignoreCase = true)
+            }?.let { return it }
+        }
+        if (!preferredName.isNullOrBlank()) {
+            devices.firstOrNull {
+                it.name.equals(preferredName, ignoreCase = true)
+            }?.let { return it }
+        }
+        return devices.firstOrNull()
+    }
+
+    private fun queryPairedBluetoothDevices(
+        connectedNow: List<BtInputDevice>,
+    ): List<PairedBtDevice> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            return connectedNow.map {
+                PairedBtDevice(
+                    name = it.name,
+                    address = it.address ?: "id:${it.id}",
+                    isConnectedNow = true,
+                )
+            }
+        }
+
+        val adapter = runCatching { bluetoothManager?.adapter }.getOrNull() ?: return emptyList()
+        val bonded = runCatching { adapter.bondedDevices }.getOrNull().orEmpty()
+
+        return bonded
+            .filter { device ->
+                val major = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull()
+                major == null ||
+                    major == BluetoothClass.Device.Major.AUDIO_VIDEO ||
+                    major == BluetoothClass.Device.Major.WEARABLE ||
+                    major == BluetoothClass.Device.Major.UNCATEGORIZED
+            }
+            .map { device ->
+                val name = runCatching { device.name }.getOrNull()?.trim().orEmpty()
+                    .ifEmpty { "Bluetooth Audio" }
+                val address = runCatching { device.address }.getOrNull().orEmpty()
+                val isConnected = connectedNow.any { active ->
+                    (!active.address.isNullOrBlank() && active.address.equals(address, ignoreCase = true)) ||
+                        active.name.equals(name, ignoreCase = true)
+                }
+                PairedBtDevice(
+                    name = name,
+                    address = address,
+                    isConnectedNow = isConnected,
+                )
+            }
+            .sortedWith(compareByDescending<PairedBtDevice> { it.isConnectedNow }.thenBy { it.name.lowercase() })
     }
 
     /**
@@ -238,7 +320,6 @@ class BluetoothAudioHelper(private val context: Context) {
     ): Boolean {
         startMonitoring()
 
-        previousAudioMode = audioManager.mode
         activeDeviceId = device.id
         activeDeviceAddress = device.address
         isScoSessionActive = true
@@ -258,17 +339,12 @@ class BluetoothAudioHelper(private val context: Context) {
                 false
             }
             if (success && isCurrentCommunicationDeviceBluetooth(targetComm.id)) {
-                // Give the HFP SCO link a brief settle window when already active
-                delay(250L)
+                delay(200L)
                 _scoState.value = ScoConnectionState.CONNECTED
                 deferred.complete(true)
             }
             success
         } else {
-            @Suppress("DEPRECATION")
-            if (!audioManager.isBluetoothScoAvailableOffCall) {
-                Log.w(TAG, "Bluetooth SCO off-call reported unavailable")
-            }
             @Suppress("DEPRECATION")
             audioManager.startBluetoothSco()
             @Suppress("DEPRECATION")
@@ -286,14 +362,11 @@ class BluetoothAudioHelper(private val context: Context) {
         } ?: false
 
         if (connected) {
-            // Short stabilization window so the earbuds' HFP DSP/ANC pipeline is live
-            delay(200L)
+            delay(180L)
             _scoState.value = ScoConnectionState.CONNECTED
             return true
         }
 
-        // On some Android 12+ OEMs, setCommunicationDevice succeeds without firing an extra
-        // broadcast if the link was already active — verify communicationDevice directly.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isCurrentCommunicationDeviceBluetooth()) {
             _scoState.value = ScoConnectionState.CONNECTED
             return true
@@ -305,7 +378,7 @@ class BluetoothAudioHelper(private val context: Context) {
     }
 
     /**
-     * Releases the Bluetooth HFP/SCO route and restores normal audio mode.
+     * Releases the Bluetooth HFP/SCO route and restores MODE_NORMAL so the phone mic is used.
      */
     fun deactivateBluetoothSco() {
         isScoSessionActive = false
@@ -328,31 +401,23 @@ class BluetoothAudioHelper(private val context: Context) {
         _scoState.value = ScoConnectionState.DISCONNECTED
     }
 
-    /**
-     * Resolves the corresponding input AudioDeviceInfo (GET_DEVICES_INPUTS) for
-     * AudioRecord.setPreferredDevice().
-     */
     fun findPreferredInputDevice(selected: BtInputDevice): AudioDeviceInfo? {
         val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
             .filter { isBluetoothMicType(it.type) }
 
         if (inputs.isEmpty()) return null
 
-        // 1. Exact ID match
         inputs.firstOrNull { it.id == selected.id }?.let { return it }
 
-        // 2. MAC address match (API 28+)
         if (!selected.address.isNullOrBlank()) {
             inputs.firstOrNull { getSafeAddress(it) == selected.address }?.let { return it }
         }
 
-        // 3. Product name + type match
         inputs.firstOrNull {
             it.type == selected.type &&
                 it.productName?.toString().equals(selected.name, ignoreCase = true)
         }?.let { return it }
 
-        // 4. First available Bluetooth SCO/BLE input
         return inputs.firstOrNull()
     }
 

@@ -6,33 +6,30 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,10 +38,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -52,12 +48,21 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
-import com.example.ui.screens.RecorderScreen
-import com.example.ui.screens.RecordingsScreen
+import com.example.ui.components.EarbudPickerBottomSheet
+import com.example.ui.components.IosAlertDialog
+import com.example.ui.components.IosFrostedBottomTabBar
+import com.example.ui.components.IosTabItem
+import com.example.ui.i18n.rememberUiStrings
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.RecordTabScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.LocalIosColors
 
-private enum class StudioTab {
-    RECORDER,
-    RECORDINGS,
+private enum class AppTab(val index: Int) {
+    HOME(0),
+    RECORD(1),
+    SETTINGS(2),
 }
 
 @Composable
@@ -66,51 +71,48 @@ fun BtMicRecorderApp(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val ios = LocalIosColors.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = rememberUiStrings(uiState.preferences.appLanguage)
 
-    var selectedTab by rememberSaveable { mutableStateOf(StudioTab.RECORDER) }
-    var permissionsDeniedOnce by rememberSaveable { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+    var showEarbudPicker by remember { mutableStateOf(false) }
+    var showPermissionsSettingsDialog by remember { mutableStateOf(false) }
+    var permissionRequestCount by rememberSaveable { mutableStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
-        viewModel.refreshPermissionStatus()
-        val anyCoreDenied = results.entries.any { (perm, granted) ->
+        viewModel.refreshSystemStatus()
+        permissionRequestCount += 1
+        val coreDenied = results.entries.any { (perm, granted) ->
             !granted && perm != android.Manifest.permission.POST_NOTIFICATIONS
         }
-        if (anyCoreDenied) {
-            permissionsDeniedOnce = true
+        if (coreDenied && permissionRequestCount >= 2) {
+            showPermissionsSettingsDialog = true
         }
     }
 
-    // Request permissions on initial launch if not yet granted
-    LaunchedEffect(Unit) {
-        if (!uiState.permissionStatus.hasCoreRecordingPermissions) {
-            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
-        }
-    }
-
-    // Refresh permissions, devices, and recordings whenever returning from Settings
+    // Refresh permissions, battery optimization status, connected devices & recordings on resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshPermissionStatus()
-                viewModel.refreshDevices()
+                viewModel.refreshSystemStatus()
                 viewModel.refreshRecordings()
             } else if (event == Lifecycle.Event.ON_STOP) {
                 viewModel.stopPlayback()
+                viewModel.stopMicTest()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Surface service & playback alerts via Snackbar
     LaunchedEffect(Unit) {
-        viewModel.snackbarMessages.collect { message ->
+        viewModel.snackbarMessages.collect { msg ->
             snackbarHostState.showSnackbar(
-                message = message,
+                message = msg,
                 duration = SnackbarDuration.Short,
             )
         }
@@ -130,6 +132,19 @@ fun BtMicRecorderApp(
         runCatching { context.startActivity(intent) }
     }
 
+    val requestBatteryExemption: () -> Unit = {
+        val directIntent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launched = runCatching { context.startActivity(directIntent) }.isSuccess
+        if (!launched) {
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(fallback) }
+        }
+    }
+
     val shareRecording: (com.example.audio.RecordingItem) -> Unit = { item ->
         val shareIntent = viewModel.buildShareIntent(item)
         val chooser = Intent.createChooser(
@@ -139,160 +154,215 @@ fun BtMicRecorderApp(
         runCatching { context.startActivity(chooser) }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isExpanded = maxWidth >= 840.dp
+    // Wait briefly until DataStore loads initial onboarding flag to avoid flicker
+    if (!uiState.preferencesLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ios.groupedBackground),
+        )
+        return
+    }
 
-        if (!isExpanded && selectedTab == StudioTab.RECORDINGS) {
-            BackHandler {
-                selectedTab = StudioTab.RECORDER
+    // Friendly 3-page iOS Onboarding before requesting permissions
+    AnimatedVisibility(
+        visible = !uiState.preferences.onboardingCompleted,
+        enter = fadeIn(tween(220)),
+        exit = fadeOut(tween(220)),
+    ) {
+        OnboardingScreen(
+            strings = strings,
+            onRequestPermissionsAndFinish = {
+                viewModel.completeOnboarding()
+                permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+            },
+            onSkip = {
+                viewModel.completeOnboarding()
+            },
+        )
+    }
+
+    if (!uiState.preferences.onboardingCompleted) return
+
+    if (selectedTab != AppTab.HOME) {
+        BackHandler {
+            selectedTab = AppTab.HOME
+        }
+    }
+
+    val tabs = remember(strings, uiState.recordings.size) {
+        listOf(
+            IosTabItem(
+                id = AppTab.HOME.name,
+                label = strings.tabHome,
+                icon = Icons.Rounded.BluetoothAudio,
+                testTag = "ios_tab_home",
+            ),
+            IosTabItem(
+                id = AppTab.RECORD.name,
+                label = strings.tabRecord,
+                icon = Icons.Rounded.GraphicEq,
+                badgeCount = uiState.recordings.size,
+                testTag = "ios_tab_record",
+            ),
+            IosTabItem(
+                id = AppTab.SETTINGS.name,
+                label = strings.tabSettings,
+                icon = Icons.Rounded.Settings,
+                testTag = "ios_tab_settings",
+            ),
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ios.groupedBackground),
+    ) {
+        // Smooth iOS fade + subtle horizontal slide transitions between tabs
+        AnimatedContent(
+            targetState = selectedTab,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val direction = if (targetState.index >= initialState.index) 1 else -1
+                (fadeIn(tween(220)) + slideInHorizontally(tween(240)) { it / 10 * direction }) togetherWith
+                    (fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { -it / 10 * direction })
+            },
+            label = "ios_tab_transition",
+        ) { tab ->
+            when (tab) {
+                AppTab.HOME -> HomeScreen(
+                    uiState = uiState,
+                    strings = strings,
+                    onToggleMasterMic = { enabled ->
+                        if (enabled && !uiState.permissionStatus.hasCoreSystemMicPermissions) {
+                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        } else {
+                            viewModel.setMasterMicEnabled(enabled)
+                        }
+                    },
+                    onToggleAutoEnable = viewModel::setAutoEnableOnConnect,
+                    onOpenEarbudPicker = {
+                        viewModel.refreshDevices()
+                        showEarbudPicker = true
+                    },
+                    onOpenBluetoothSettings = openBluetoothSettings,
+                    onRequestPermissions = {
+                        permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                    },
+                )
+
+                AppTab.RECORD -> RecordTabScreen(
+                    uiState = uiState,
+                    strings = strings,
+                    onOpenEarbudPicker = {
+                        viewModel.refreshDevices()
+                        showEarbudPicker = true
+                    },
+                    onToggleRecord = {
+                        if (!uiState.permissionStatus.hasCoreRecordingPermissions) {
+                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        } else {
+                            viewModel.toggleWavRecording()
+                        }
+                    },
+                    onTogglePlayback = viewModel::togglePlayback,
+                    onSeekPlayback = viewModel::seekPlayback,
+                    onShareRecording = shareRecording,
+                    onDeleteRecording = viewModel::deleteRecording,
+                )
+
+                AppTab.SETTINGS -> SettingsScreen(
+                    uiState = uiState,
+                    strings = strings,
+                    onToggleAutoEnable = viewModel::setAutoEnableOnConnect,
+                    onOpenEarbudPicker = {
+                        viewModel.refreshDevices()
+                        showEarbudPicker = true
+                    },
+                    onToggleStartOnBoot = viewModel::setStartOnBoot,
+                    onSelectLanguage = viewModel::setAppLanguage,
+                    onRequestBatteryExemption = requestBatteryExemption,
+                    onRequestPermissionsOrOpenSettings = {
+                        if (uiState.permissionStatus.allRecommendedGranted) {
+                            openAppSettings()
+                        } else {
+                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        }
+                    },
+                    onToggleMicTest = {
+                        if (!uiState.permissionStatus.hasRecordAudio) {
+                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        } else {
+                            viewModel.toggleMicSourceTest()
+                        }
+                    },
+                )
             }
         }
 
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                if (!isExpanded) {
-                    Column {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 0.dp,
-                        ) {
-                            NavigationBarItem(
-                                selected = selectedTab == StudioTab.RECORDER,
-                                onClick = { selectedTab = StudioTab.RECORDER },
-                                modifier = Modifier.testTag("nav_tab_recorder"),
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selectedTab == StudioTab.RECORDER) {
-                                            Icons.Rounded.Mic
-                                        } else {
-                                            Icons.Outlined.Mic
-                                        },
-                                        contentDescription = stringResource(R.string.nav_recorder),
-                                    )
-                                },
-                                label = { Text(text = stringResource(R.string.nav_recorder)) },
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == StudioTab.RECORDINGS,
-                                onClick = {
-                                    selectedTab = StudioTab.RECORDINGS
-                                    viewModel.refreshRecordings()
-                                },
-                                modifier = Modifier.testTag("nav_tab_recordings"),
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            if (uiState.recordings.isNotEmpty()) {
-                                                Badge {
-                                                    Text(text = uiState.recordings.size.toString())
-                                                }
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selectedTab == StudioTab.RECORDINGS) {
-                                                Icons.Rounded.Folder
-                                            } else {
-                                                Icons.Outlined.Folder
-                                            },
-                                            contentDescription = stringResource(R.string.nav_recordings),
-                                        )
-                                    }
-                                },
-                                label = { Text(text = stringResource(R.string.nav_recordings)) },
-                            )
-                        }
-                    }
+        // Translucent frosted iOS bottom tab bar
+        IosFrostedBottomTabBar(
+            tabs = tabs,
+            selectedId = selectedTab.name,
+            onSelect = { tabName ->
+                selectedTab = AppTab.valueOf(tabName)
+                if (selectedTab == AppTab.RECORD) {
+                    viewModel.refreshRecordings()
                 }
             },
-        ) { innerPadding ->
-            if (isExpanded) {
-                // Canonical two-pane layout for tablets & unfolded screens
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    ) {
-                        RecorderScreen(
-                            uiState = uiState,
-                            permissionsDeniedOnce = permissionsDeniedOnce,
-                            showOpenLibraryAction = false,
-                            onRequestPermissions = {
-                                permissionLauncher.launch(viewModel.requiredRuntimePermissions())
-                            },
-                            onOpenAppSettings = openAppSettings,
-                            onOpenBluetoothSettings = openBluetoothSettings,
-                            onSelectDevice = viewModel::selectDevice,
-                            onRefreshDevices = viewModel::refreshDevices,
-                            onToggleRecording = viewModel::toggleRecording,
-                            onOpenRecordingsLibrary = {},
-                        )
-                    }
-                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    ) {
-                        RecordingsScreen(
-                            recordings = uiState.recordings,
-                            playbackState = uiState.playbackState,
-                            isRecordingActive = uiState.serviceState.isBusy,
-                            onTogglePlayback = viewModel::togglePlayback,
-                            onSeekPlayback = viewModel::seekPlayback,
-                            onShareRecording = shareRecording,
-                            onDeleteRecording = viewModel::deleteRecording,
-                            onRefresh = viewModel::refreshRecordings,
-                        )
-                    }
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    when (selectedTab) {
-                        StudioTab.RECORDER -> RecorderScreen(
-                            uiState = uiState,
-                            permissionsDeniedOnce = permissionsDeniedOnce,
-                            showOpenLibraryAction = true,
-                            onRequestPermissions = {
-                                permissionLauncher.launch(viewModel.requiredRuntimePermissions())
-                            },
-                            onOpenAppSettings = openAppSettings,
-                            onOpenBluetoothSettings = openBluetoothSettings,
-                            onSelectDevice = viewModel::selectDevice,
-                            onRefreshDevices = viewModel::refreshDevices,
-                            onToggleRecording = viewModel::toggleRecording,
-                            onOpenRecordingsLibrary = {
-                                selectedTab = StudioTab.RECORDINGS
-                                viewModel.refreshRecordings()
-                            },
-                        )
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
 
-                        StudioTab.RECORDINGS -> RecordingsScreen(
-                            recordings = uiState.recordings,
-                            playbackState = uiState.playbackState,
-                            isRecordingActive = uiState.serviceState.isBusy,
-                            onTogglePlayback = viewModel::togglePlayback,
-                            onSeekPlayback = viewModel::seekPlayback,
-                            onShareRecording = shareRecording,
-                            onDeleteRecording = viewModel::deleteRecording,
-                            onRefresh = viewModel::refreshRecordings,
-                        )
-                    }
-                }
+        // Floating iOS pill Snackbar positioned cleanly above the bottom tab bar
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 72.dp, start = 16.dp, end = 16.dp),
+        ) { data ->
+            Snackbar(
+                shape = RoundedCornerShape(16.dp),
+                containerColor = if (ios.isDark) ios.secondaryFill else ios.labelPrimary,
+                contentColor = if (ios.isDark) ios.labelPrimary else ios.cardSurface,
+            ) {
+                Text(
+                    text = data.visuals.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
+    }
+
+    if (showEarbudPicker) {
+        EarbudPickerBottomSheet(
+            strings = strings,
+            connectedDevices = uiState.connectedDevices,
+            pairedDevices = uiState.pairedDevices,
+            selectedAddress = uiState.preferences.preferredEarbudAddress,
+            selectedName = uiState.preferences.preferredEarbudName,
+            onSelect = { addr, name ->
+                viewModel.selectPreferredEarbud(addr, name)
+            },
+            onRefresh = viewModel::refreshDevices,
+            onOpenBluetoothSettings = openBluetoothSettings,
+            onDismiss = { showEarbudPicker = false },
+        )
+    }
+
+    if (showPermissionsSettingsDialog) {
+        IosAlertDialog(
+            title = strings.permCardTitle,
+            message = strings.permCardBody,
+            confirmText = strings.permOpenSettings,
+            confirmColor = ios.blue,
+            dismissText = strings.recCancel,
+            onConfirm = {
+                showPermissionsSettingsDialog = false
+                openAppSettings()
+            },
+            onDismiss = { showPermissionsSettingsDialog = false },
+        )
     }
 }

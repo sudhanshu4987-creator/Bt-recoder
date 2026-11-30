@@ -443,7 +443,7 @@ class RecorderService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_mic_tile)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -452,7 +452,7 @@ class RecorderService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentPendingIntent)
             .addAction(
-                android.R.drawable.ic_media_pause,
+                R.drawable.ic_mic_tile,
                 getString(R.string.notification_action_stop),
                 stopPendingIntent,
             )
