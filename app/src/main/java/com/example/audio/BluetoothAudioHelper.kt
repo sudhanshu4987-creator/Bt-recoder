@@ -153,11 +153,13 @@ class BluetoothAudioHelper(private val context: Context) {
                         }
                     }
                 }
+
+                else -> Unit
             }
         }
     }
 
-    private var commDeviceListener: Any? = null
+    private var unregisterCommListener: (() -> Unit)? = null
 
     fun startMonitoring() {
         if (isMonitoring) {
@@ -187,11 +189,13 @@ class BluetoothAudioHelper(private val context: Context) {
                     }
                 }
             }
-            commDeviceListener = listener
             audioManager.addOnCommunicationDeviceChangedListener(
                 ContextCompat.getMainExecutor(context),
                 listener,
             )
+            unregisterCommListener = {
+                runCatching { audioManager.removeOnCommunicationDeviceChangedListener(listener) }
+            }
         }
 
         refreshDevices()
@@ -203,12 +207,8 @@ class BluetoothAudioHelper(private val context: Context) {
         isMonitoring = false
         runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
         runCatching { context.unregisterReceiver(scoStateReceiver) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (commDeviceListener as? AudioManager.OnCommunicationDeviceChangedListener)?.let {
-                runCatching { audioManager.removeOnCommunicationDeviceChangedListener(it) }
-            }
-            commDeviceListener = null
-        }
+        unregisterCommListener?.invoke()
+        unregisterCommListener = null
     }
 
     /**

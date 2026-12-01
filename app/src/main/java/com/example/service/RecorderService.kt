@@ -111,6 +111,8 @@ class RecorderService : Service() {
             ACTION_STOP_RECORDING -> {
                 handleStopRecording()
             }
+
+            else -> Unit
         }
         return START_NOT_STICKY
     }

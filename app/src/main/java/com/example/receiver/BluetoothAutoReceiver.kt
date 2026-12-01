@@ -73,6 +73,8 @@ class BluetoothAutoReceiver : BroadcastReceiver() {
                             SystemMicService.startStandby(appContext)
                         }
                     }
+
+                    else -> Unit
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error handling broadcast $action", e)

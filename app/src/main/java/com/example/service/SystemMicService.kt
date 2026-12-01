@@ -125,6 +125,8 @@ class SystemMicService : Service() {
             ACTION_START_STANDBY -> {
                 handleBootOrStandbyStart()
             }
+
+            else -> Unit
         }
 
         return START_STICKY
