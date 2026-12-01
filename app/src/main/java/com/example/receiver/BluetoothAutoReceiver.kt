@@ -6,18 +6,25 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.UserPreferencesRepository
 import com.example.service.SystemMicService
+import com.example.service.VoiceSessionService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Listens for Bluetooth ACL connect/disconnect events to auto-enable/disable Bluetooth Mic
- * routing when the user's preferred earbuds connect or disconnect, plus optional start-on-boot.
+ * Lightweight manifest-registered standby receiver for Bluetooth ACL connect/disconnect
+ * and optional boot start.
+ *
+ * - On earbud disconnect: stops voice listening immediately, releases SCO, sets MODE_NORMAL,
+ *   and stops foreground services so zero battery is used while earbuds are disconnected.
+ * - On earbud reconnect: resumes Bluetooth Mic routing (if master switch or auto-enable is ON)
+ *   and starts one fresh Connect Voice Session (if Voice Commands is ON).
  */
 class BluetoothAutoReceiver : BroadcastReceiver() {
 
@@ -33,13 +40,32 @@ class BluetoothAutoReceiver : BroadcastReceiver() {
 
                 when (action) {
                     BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                        if (!prefs.autoEnableOnConnect) return@launch
                         val device = extractBluetoothDevice(intent)
                         val address = safeAddress(device)
                         val name = safeName(appContext, device)
 
-                        if (matchesPreferred(address, name, prefs.preferredEarbudAddress, prefs.preferredEarbudName)) {
-                            Log.i(TAG, "Preferred earbuds ACL connected ($name) -> enabling SystemMicService")
+                        val matchesPref = matchesPreferred(
+                            address,
+                            name,
+                            prefs.preferredEarbudAddress,
+                            prefs.preferredEarbudName,
+                        )
+                        if (!matchesPref) return@launch
+
+                        val wantMicResume = prefs.autoEnableOnConnect ||
+                            prefs.resumeMicOnReconnect ||
+                            prefs.masterMicEnabled
+                        val wantVoiceSession = prefs.voiceCommandsEnabled
+
+                        if (wantVoiceSession) {
+                            VoiceSessionService.resetForNewConnect()
+                        }
+
+                        if (wantMicResume || wantVoiceSession) {
+                            Log.i(
+                                TAG,
+                                "Preferred earbuds ACL connected ($name) -> micResume=$wantMicResume, voiceSession=$wantVoiceSession",
+                            )
                             SystemMicService.notifyAutoConnected(appContext, address, name)
                         }
                     }
@@ -48,10 +74,10 @@ class BluetoothAutoReceiver : BroadcastReceiver() {
                         val device = extractBluetoothDevice(intent)
                         val address = safeAddress(device)
                         val name = safeName(appContext, device)
-                        val currentState = SystemMicService.state.value
+                        val currentMicState = SystemMicService.state.value
 
-                        val matchesActive = currentState.activeDeviceAddress != null &&
-                            currentState.activeDeviceAddress.equals(address, ignoreCase = true)
+                        val matchesActive = currentMicState.activeDeviceAddress != null &&
+                            currentMicState.activeDeviceAddress.equals(address, ignoreCase = true)
                         val matchesPref = matchesPreferred(
                             address,
                             name,
@@ -59,17 +85,29 @@ class BluetoothAutoReceiver : BroadcastReceiver() {
                             prefs.preferredEarbudName,
                         )
 
-                        if (currentState.isMasterEnabled && (matchesActive || matchesPref)) {
-                            Log.i(TAG, "Earbuds ACL disconnected ($name) -> returning to phone mic")
-                            SystemMicService.notifyAutoDisconnected(appContext)
+                        if (matchesActive || matchesPref) {
+                            Log.i(TAG, "Earbuds ACL disconnected ($name) -> stopping voice session & releasing SCO")
+                            VoiceSessionService.stopForDisconnect(appContext)
+
+                            if (currentMicState.isMasterEnabled ||
+                                prefs.masterMicEnabled ||
+                                prefs.autoEnableOnConnect
+                            ) {
+                                SystemMicService.notifyAutoDisconnected(appContext)
+                            } else {
+                                // Ensure audio mode is normal even if service wasn't running
+                                releaseScoAndRestoreNormal(appContext)
+                            }
                         }
                     }
 
                     Intent.ACTION_BOOT_COMPLETED,
                     Intent.ACTION_MY_PACKAGE_REPLACED,
                     -> {
-                        if (prefs.startOnBoot && (prefs.autoEnableOnConnect || prefs.masterMicEnabled)) {
-                            Log.i(TAG, "Boot completed -> starting SystemMicService standby")
+                        if (prefs.startOnBoot &&
+                            (prefs.autoEnableOnConnect || prefs.masterMicEnabled || prefs.resumeMicOnReconnect)
+                        ) {
+                            Log.i(TAG, "Boot completed -> checking connected earbuds")
                             SystemMicService.startStandby(appContext)
                         }
                     }
@@ -81,6 +119,21 @@ class BluetoothAutoReceiver : BroadcastReceiver() {
             } finally {
                 pendingResult.finish()
             }
+        }
+    }
+
+    private fun releaseScoAndRestoreNormal(context: Context) {
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                am.isBluetoothScoOn = false
+                @Suppress("DEPRECATION")
+                am.stopBluetoothSco()
+            }
+            am.mode = AudioManager.MODE_NORMAL
         }
     }
 

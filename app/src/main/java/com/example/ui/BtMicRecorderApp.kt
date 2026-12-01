@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -57,16 +59,20 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.RecordTabScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.UnlockMacroScreen
+import com.example.ui.screens.VoiceTabScreen
 import com.example.ui.theme.LocalIosColors
 
 private enum class AppTab(val index: Int) {
     HOME(0),
-    RECORD(1),
-    SETTINGS(2),
+    VOICE(1),
+    RECORD(2),
+    SETTINGS(3),
 }
 
 @Composable
 fun BtMicRecorderApp(
+    openVoiceTabSignal: Int = 0,
     viewModel: RecorderViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -76,10 +82,18 @@ fun BtMicRecorderApp(
     val strings = rememberUiStrings(uiState.preferences.appLanguage)
 
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+    var showUnlockMacroEditor by rememberSaveable { mutableStateOf(false) }
     var showEarbudPicker by remember { mutableStateOf(false) }
     var showPermissionsSettingsDialog by remember { mutableStateOf(false) }
     var permissionRequestCount by rememberSaveable { mutableStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(openVoiceTabSignal) {
+        if (openVoiceTabSignal > 0) {
+            showUnlockMacroEditor = false
+            selectedTab = AppTab.VOICE
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -94,7 +108,16 @@ fun BtMicRecorderApp(
         }
     }
 
-    // Refresh permissions, battery optimization status, connected devices & recordings on resume
+    // Zero-permission Android Photo Picker for selecting Lock Screen screenshot
+    val screenshotPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.saveUnlockScreenshot(uri)
+        }
+    }
+
+    // Refresh permissions, accessibility, battery status, devices, models & recordings on resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -128,6 +151,12 @@ fun BtMicRecorderApp(
 
     val openBluetoothSettings: () -> Unit = {
         val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    val openAccessibilitySettings: () -> Unit = {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
     }
@@ -184,7 +213,7 @@ fun BtMicRecorderApp(
 
     if (!uiState.preferences.onboardingCompleted) return
 
-    if (selectedTab != AppTab.HOME) {
+    if (!showUnlockMacroEditor && selectedTab != AppTab.HOME) {
         BackHandler {
             selectedTab = AppTab.HOME
         }
@@ -197,6 +226,12 @@ fun BtMicRecorderApp(
                 label = strings.tabHome,
                 icon = Icons.Rounded.BluetoothAudio,
                 testTag = "ios_tab_home",
+            ),
+            IosTabItem(
+                id = AppTab.VOICE.name,
+                label = strings.tabVoice,
+                icon = Icons.Rounded.RecordVoiceOver,
+                testTag = "ios_tab_voice",
             ),
             IosTabItem(
                 id = AppTab.RECORD.name,
@@ -219,7 +254,7 @@ fun BtMicRecorderApp(
             .fillMaxSize()
             .background(ios.groupedBackground),
     ) {
-        // Smooth iOS fade + subtle horizontal slide transitions between tabs
+        // Main 4-tab content
         AnimatedContent(
             targetState = selectedTab,
             modifier = Modifier.fillMaxSize(),
@@ -250,6 +285,31 @@ fun BtMicRecorderApp(
                     onRequestPermissions = {
                         permissionLauncher.launch(viewModel.requiredRuntimePermissions())
                     },
+                )
+
+                AppTab.VOICE -> VoiceTabScreen(
+                    uiState = uiState,
+                    strings = strings,
+                    onToggleVoiceCommands = { enabled ->
+                        if (enabled && !uiState.permissionStatus.hasCoreRecordingPermissions) {
+                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        }
+                        viewModel.setVoiceCommandsEnabled(enabled)
+                    },
+                    onDownloadModels = viewModel::downloadVoskModels,
+                    onSelectDurationSec = viewModel::setVoiceSessionDurationSec,
+                    onToggleCmdUnlock = viewModel::setCmdUnlockEnabled,
+                    onToggleCmdData = viewModel::setCmdDataEnabled,
+                    onSetAllowUnlockByVoice = viewModel::setAllowUnlockByVoice,
+                    onStartSessionNow = {
+                        if (!uiState.permissionStatus.hasCoreRecordingPermissions) {
+                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        } else {
+                            viewModel.startVoiceSessionNow()
+                        }
+                    },
+                    onStopSessionNow = viewModel::stopVoiceSessionNow,
+                    onOpenUnlockMacroEditor = { showUnlockMacroEditor = true },
                 )
 
                 AppTab.RECORD -> RecordTabScreen(
@@ -301,18 +361,55 @@ fun BtMicRecorderApp(
             }
         }
 
-        // Translucent frosted iOS bottom tab bar
-        IosFrostedBottomTabBar(
-            tabs = tabs,
-            selectedId = selectedTab.name,
-            onSelect = { tabName ->
-                selectedTab = AppTab.valueOf(tabName)
-                if (selectedTab == AppTab.RECORD) {
-                    viewModel.refreshRecordings()
-                }
-            },
+        // Translucent frosted iOS bottom tab bar (hidden when inside full-screen Unlock Macro editor)
+        AnimatedVisibility(
+            visible = !showUnlockMacroEditor,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
             modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        ) {
+            IosFrostedBottomTabBar(
+                tabs = tabs,
+                selectedId = selectedTab.name,
+                onSelect = { tabName ->
+                    selectedTab = AppTab.valueOf(tabName)
+                    if (selectedTab == AppTab.RECORD) {
+                        viewModel.refreshRecordings()
+                    } else if (selectedTab == AppTab.VOICE) {
+                        viewModel.refreshSystemStatus()
+                    }
+                },
+            )
+        }
+
+        // Full-screen iOS slide-over Unlock Macro Editor
+        AnimatedVisibility(
+            visible = showUnlockMacroEditor,
+            enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)),
+            exit = slideOutHorizontally(tween(240)) { it } + fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            UnlockMacroScreen(
+                uiState = uiState,
+                strings = strings,
+                onBack = { showUnlockMacroEditor = false },
+                onPickScreenshot = {
+                    screenshotPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
+                onAddMarker = viewModel::addUnlockMarker,
+                onUpdateMarkerPosition = viewModel::updateUnlockMarkerPosition,
+                onDeleteMarker = viewModel::deleteUnlockMarker,
+                onMoveMarker = viewModel::moveUnlockMarker,
+                onClearMarkers = viewModel::clearUnlockMarkers,
+                onSetTapDelayMs = viewModel::setUnlockTapDelayMs,
+                onSetWakeAndSwipeFirst = viewModel::setUnlockWakeAndSwipeFirst,
+                onSetAllowUnlockByVoice = viewModel::setAllowUnlockByVoice,
+                onOpenAccessibilitySettings = openAccessibilitySettings,
+                onTestMacro = viewModel::testUnlockMacro,
+            )
+        }
 
         // Floating iOS pill Snackbar positioned cleanly above the bottom tab bar
         SnackbarHost(
@@ -320,7 +417,11 @@ fun BtMicRecorderApp(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 72.dp, start = 16.dp, end = 16.dp),
+                .padding(
+                    bottom = if (showUnlockMacroEditor) 18.dp else 72.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
         ) { data ->
             Snackbar(
                 shape = RoundedCornerShape(16.dp),

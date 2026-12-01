@@ -22,6 +22,25 @@
     <string name="notification_body_format">%1$s · %2$d kHz Mono WAV</string>
     <string name="notification_action_stop">Stop</string>
 
+    <!-- Connect Session Offline Voice Commands Notification -->
+    <string name="voice_channel_name">Earbud Voice Session</string>
+    <string name="voice_channel_desc">Short offline voice command session when your earbuds connect.</string>
+    <string name="voice_prompt_channel_name">Voice Session Prompt</string>
+    <string name="voice_prompt_channel_desc">Prompts to start voice listening when Android blocks background mic start.</string>
+    <string name="voice_notif_title_listening">Listening for commands · %1$s left</string>
+    <string name="voice_notif_title_connecting">Starting earbud voice session…</string>
+    <string name="voice_notif_body_listening">Say “open lock screen” or “open data” (offline)</string>
+    <string name="voice_notif_body_heard">Heard: %1$s</string>
+    <string name="voice_notif_action_stop">Stop listening</string>
+    <string name="voice_notif_bg_blocked_title">Earbuds connected · Tap to listen</string>
+    <string name="voice_notif_bg_blocked_body">Android blocked background mic start. Tap Start listening to begin your short voice session.</string>
+    <string name="voice_notif_action_start_listening">Start listening</string>
+
+    <!-- Accessibility Service -->
+    <string name="accessibility_service_label">BT Mic Unlock &amp; Data Macro</string>
+    <string name="accessibility_service_summary">Runs your saved Unlock Macro taps and toggles Mobile Data on voice command.</string>
+    <string name="accessibility_service_description">Used only when you trigger your Unlock Macro or say “open data” during a short earbud connect session. Performs your saved tap coordinates and taps the Mobile Data switch in the Internet panel.</string>
+
     <!-- Status & Service Messages -->
     <string name="sco_status_connecting">Connecting SCO…</string>
     <string name="permissions_denied_snackbar">Microphone and Bluetooth permissions are required.</string>
@@ -31,6 +50,14 @@
     <string name="msg_no_device_selected">Connect Bluetooth earbuds first.</string>
     <string name="msg_audio_record_failed">Could not initialize AudioRecord at 16 kHz or 8 kHz.</string>
     <string name="msg_playback_error">Unable to play audio.</string>
+    <string name="msg_voice_no_models">Download the offline English/Hindi Vosk models first.</string>
+    <string name="msg_voice_no_commands_enabled">Enable at least one voice command first.</string>
+    <string name="msg_voice_bg_blocked">Android blocked background mic start. Tap the notification to start listening.</string>
+    <string name="msg_accessibility_required">Enable “BT Mic Unlock &amp; Data Macro” in Accessibility Settings first.</string>
+    <string name="msg_macro_no_markers">Place at least one tap marker on your screenshot first.</string>
+    <string name="msg_macro_running">Running Unlock Macro…</string>
+    <string name="msg_macro_done">Unlock Macro finished.</string>
+    <string name="msg_data_panel_opened">Opened Internet panel to toggle Mobile Data.</string>
     <string name="share_chooser_title">Share BT Recording</string>
     <string name="qs_subtitle_bt">Using BT mic</string>
     <string name="qs_subtitle_phone">Using phone mic</string>

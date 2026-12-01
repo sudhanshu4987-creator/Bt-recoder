@@ -1,0 +1,65 @@
+<resources>
+    <string name="app_name">BT Mic Recorder</string>
+    <string name="qs_tile_label">ब्लूटूथ माइक</string>
+
+    <!-- System Mic Foreground Notification -->
+    <string name="sysmic_channel_name">सिस्टम ब्लूटूथ माइक</string>
+    <string name="sysmic_channel_desc">अन्य ऐप्स के लिए ब्लूटूथ HFP/SCO माइक राउटिंग चालू रखता है।</string>
+    <string name="sysmic_notif_title_on">ब्लूटूथ माइक चालू · %1$s</string>
+    <string name="sysmic_notif_title_connecting">ब्लूटूथ माइक कनेक्ट हो रहा है…</string>
+    <string name="sysmic_notif_title_off">ब्लूटूथ माइक बंद</string>
+    <string name="sysmic_notif_body_on">ब्लूटूथ माइक उपयोग में (SCO सक्रिय)। अन्य ऐप्स आसानी से रिकॉर्ड कर सकते हैं।</string>
+    <string name="sysmic_notif_body_waiting">फोन माइक उपयोग में · ईयरबड्स के पुनः कनेक्ट होने की प्रतीक्षा।</string>
+    <string name="sysmic_notif_body_off">फोन माइक उपयोग में · ब्लूटूथ ईयरबड्स चालू करने के लिए टैप करें।</string>
+    <string name="sysmic_action_turn_off">बंद करें</string>
+    <string name="sysmic_action_turn_on">चालू करें</string>
+
+    <!-- Record Mode Foreground Notification -->
+    <string name="notification_channel_name">ब्लूटूथ माइक रिकॉर्डिंग</string>
+    <string name="notification_channel_desc">स्क्रीन बंद होने पर भी सक्रिय WAV रिकॉर्डिंग स्थिति और रोकें बटन दिखाता है।</string>
+    <string name="notification_title_recording">%1$s से रिकॉर्डिंग जारी</string>
+    <string name="notification_title_connecting">%1$s से कनेक्ट हो रहा है…</string>
+    <string name="notification_body_format">%1$s · %2$d kHz मोनो WAV</string>
+    <string name="notification_action_stop">रोकें</string>
+
+    <!-- Connect Session Offline Voice Commands Notification -->
+    <string name="voice_channel_name">ईयरबड्स वॉइस सेशन</string>
+    <string name="voice_channel_desc">ईयरबड्स कनेक्ट होने पर छोटा ऑफ़लाइन वॉइस कमांड सेशन।</string>
+    <string name="voice_prompt_channel_name">वॉइस सेशन प्रॉम्प्ट</string>
+    <string name="voice_prompt_channel_desc">बैकग्राउंड माइक ब्लॉक होने पर सुनना शुरू करने का नोटिफिकेशन।</string>
+    <string name="voice_notif_title_listening">कमांड सुन रहा है · %1$s शेष</string>
+    <string name="voice_notif_title_connecting">ईयरबड्स वॉइस सेशन शुरू हो रहा है…</string>
+    <string name="voice_notif_body_listening">बोलें “ओपन लॉक स्क्रीन” या “ओपन डेटा” (ऑफ़लाइन)</string>
+    <string name="voice_notif_body_heard">सुना गया: %1$s</string>
+    <string name="voice_notif_action_stop">सुनना बंद करें</string>
+    <string name="voice_notif_bg_blocked_title">ईयरबड्स कनेक्टेड · सुनने के लिए टैप करें</string>
+    <string name="voice_notif_bg_blocked_body">Android ने बैकग्राउंड माइक शुरू करने से रोका। छोटा वॉइस सेशन शुरू करने के लिए टैप करें।</string>
+    <string name="voice_notif_action_start_listening">सुनना शुरू करें</string>
+
+    <!-- Accessibility Service -->
+    <string name="accessibility_service_label">BT Mic अनलॉक और डेटा मैक्रो</string>
+    <string name="accessibility_service_summary">वॉइस कमांड पर आपका सेव किया गया अनलॉक मैक्रो चलाता है और मोबाइल डेटा चालू करता है।</string>
+    <string name="accessibility_service_description">केवल तभी उपयोग होता है जब आप अनलॉक मैक्रो चलाते हैं या छोटे ईयरबड्स कनेक्ट सेशन में “ओपन डेटा” बोलते हैं। सेव किए गए टैप बिंदु चलाता है और इंटरनेट पैनल में मोबाइल डेटा स्विच टैप करता है।</string>
+
+    <!-- Status & Service Messages -->
+    <string name="sco_status_connecting">SCO कनेक्ट हो रहा है…</string>
+    <string name="permissions_denied_snackbar">माइक्रोफ़ोन और ब्लूटूथ अनुमतियाँ आवश्यक हैं।</string>
+    <string name="msg_recording_saved">%1$s सेव हो गई</string>
+    <string name="msg_bt_disconnected_saved">ईयरबड्स डिस्कनेक्ट हुए — रिकॉर्डिंग सुरक्षित सेव हो गई (%1$s)।</string>
+    <string name="msg_sco_timeout">ब्लूटूथ SCO लिंक नहीं खुल सका। सुनिश्चित करें कि ईयरबड्स कनेक्ट हैं और Calls ऑडियो चालू है।</string>
+    <string name="msg_no_device_selected">पहले ब्लूटूथ ईयरबड्स कनेक्ट करें।</string>
+    <string name="msg_audio_record_failed">16 kHz या 8 kHz पर AudioRecord शुरू नहीं हो सका।</string>
+    <string name="msg_playback_error">ऑडियो चलाया नहीं जा सका।</string>
+    <string name="msg_voice_no_models">पहले ऑफ़लाइन English/Hindi Vosk मॉडल डाउनलोड करें।</string>
+    <string name="msg_voice_no_commands_enabled">पहले कम से कम एक वॉइस कमांड चालू करें।</string>
+    <string name="msg_voice_bg_blocked">Android ने बैकग्राउंड माइक रोका। सुनने के लिए नोटिफिकेशन पर टैप करें।</string>
+    <string name="msg_accessibility_required">पहले Accessibility Settings में “BT Mic अनलॉक और डेटा मैक्रो” चालू करें।</string>
+    <string name="msg_macro_no_markers">पहले अपने स्क्रीनशॉट पर कम से कम एक टैप मार्कर रखें।</string>
+    <string name="msg_macro_running">अनलॉक मैक्रो चल रहा है…</string>
+    <string name="msg_macro_done">अनलॉक मैक्रो पूरा हुआ।</string>
+    <string name="msg_data_panel_opened">मोबाइल डेटा के लिए इंटरनेट पैनल खोला गया।</string>
+    <string name="share_chooser_title">BT रिकॉर्डिंग शेयर करें</string>
+    <string name="qs_subtitle_bt">ब्लूटूथ माइक सक्रिय</string>
+    <string name="qs_subtitle_phone">फोन माइक सक्रिय</string>
+    <string name="qs_subtitle_connecting">SCO कनेक्ट हो रहा है…</string>
+</resources>

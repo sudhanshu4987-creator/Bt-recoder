@@ -52,7 +52,8 @@ sealed interface SystemMicEvent {
 }
 
 /**
- * Foreground service (foregroundServiceType="connectedDevice") for System Mic Mode.
+ * Foreground service (foregroundServiceType="connectedDevice") for System Mic Mode and
+ * safe Android 14+ Connect Voice Session handoff.
  *
  * Keeps the Bluetooth HFP/SCO communication route open via AudioManager.setCommunicationDevice()
  * (Android 12+) or startBluetoothSco() (API 26–30) with MODE_IN_COMMUNICATION so other apps
@@ -60,6 +61,9 @@ sealed interface SystemMicEvent {
  *
  * IMPORTANT: This service intentionally does NOT open or hold an AudioRecord instance so external
  * apps can capture the microphone without hardware/focus conflict.
+ *
+ * On earbud disconnect: stops voice listening, releases SCO, restores MODE_NORMAL, and shuts down
+ * the foreground service cleanly so only the lightweight manifest BluetoothAutoReceiver stays idle.
  */
 class SystemMicService : Service() {
 
@@ -85,8 +89,8 @@ class SystemMicService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_ENABLE
 
-        // Ensure foreground promotion happens promptly on any startForegroundService entry
-        if (action != ACTION_DISABLE) {
+        // Promote to foreground promptly on any startForegroundService entry
+        if (action != ACTION_DISABLE && action != ACTION_AUTO_DEVICE_DISCONNECTED) {
             promoteToForeground(
                 title = getString(R.string.sysmic_notif_title_connecting),
                 body = getString(R.string.sco_status_connecting),
@@ -101,12 +105,12 @@ class SystemMicService : Service() {
             }
 
             ACTION_DISABLE -> {
-                disableSystemMic(persistMasterOff = true, keepAutoStandby = false)
+                disableSystemMic(persistMasterOff = true)
             }
 
             ACTION_TOGGLE -> {
                 if (_state.value.isMasterEnabled) {
-                    disableSystemMic(persistMasterOff = true, keepAutoStandby = false)
+                    disableSystemMic(persistMasterOff = true)
                 } else {
                     enableSystemMic(explicitDeviceId = null, persistMasterOn = true)
                 }
@@ -129,7 +133,7 @@ class SystemMicService : Service() {
             else -> Unit
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -147,7 +151,7 @@ class SystemMicService : Service() {
     private fun setupHardwareCallbacks() {
         bluetoothHelper.onActiveDeviceDisconnected = {
             if (_state.value.isMasterEnabled || _state.value.scoState != ScoConnectionState.DISCONNECTED) {
-                Log.i(TAG, "Earbuds disconnected -> releasing SCO and returning to phone mic")
+                Log.i(TAG, "Earbuds disconnected -> stopping voice session, releasing SCO, returning to phone mic")
                 handleUnexpectedDisconnect()
             }
         }
@@ -155,11 +159,11 @@ class SystemMicService : Service() {
         bluetoothHelper.onBluetoothDeviceAdded = { addedDevice ->
             serviceScope.launch {
                 val prefs = preferencesRepo.snapshot()
-                val shouldAutoReenable = prefs.autoEnableOnConnect && matchesPreferred(addedDevice, prefs.preferredEarbudAddress, prefs.preferredEarbudName)
-                val wasWaiting = _state.value.isWaitingForReconnect && _state.value.isMasterEnabled
-                if (shouldAutoReenable || wasWaiting) {
-                    Log.i(TAG, "Preferred earbuds reconnected (${addedDevice.name}) -> re-enabling SCO")
-                    delay(450L) // Let Android finish profile registration
+                val matchesPref = matchesPreferred(addedDevice, prefs.preferredEarbudAddress, prefs.preferredEarbudName)
+                val shouldResumeMic = matchesPref && (prefs.autoEnableOnConnect || prefs.resumeMicOnReconnect)
+                if (shouldResumeMic) {
+                    Log.i(TAG, "Preferred earbuds reconnected (${addedDevice.name}) -> resuming SCO")
+                    delay(450L)
                     enableSystemMic(explicitDeviceId = addedDevice.id, persistMasterOn = true)
                 }
             }
@@ -174,6 +178,7 @@ class SystemMicService : Service() {
         routingJob = serviceScope.launch {
             if (persistMasterOn) {
                 preferencesRepo.setMasterMicEnabled(true)
+                preferencesRepo.setResumeMicOnReconnect(true)
             }
 
             val prefs = preferencesRepo.snapshot()
@@ -188,26 +193,15 @@ class SystemMicService : Service() {
 
             if (targetDevice == null) {
                 bluetoothHelper.deactivateBluetoothSco()
-                if (prefs.autoEnableOnConnect) {
-                    _state.value = SystemMicState(
-                        isMasterEnabled = true,
-                        scoState = ScoConnectionState.DISCONNECTED,
-                        activeDeviceName = prefs.preferredEarbudName,
-                        activeDeviceAddress = prefs.preferredEarbudAddress,
-                        isWaitingForReconnect = true,
-                    )
-                    promoteToForeground(
-                        title = getString(R.string.sysmic_notif_title_off),
-                        body = getString(R.string.sysmic_notif_body_waiting),
-                        isCurrentlyOn = true,
-                    )
-                } else {
-                    preferencesRepo.setMasterMicEnabled(false)
-                    _state.value = SystemMicState(isMasterEnabled = false)
-                    _events.tryEmit(SystemMicEvent.Message(R.string.msg_no_device_selected))
-                    stopForegroundAndSelf()
-                }
+                preferencesRepo.setMasterMicEnabled(false)
+                _state.value = SystemMicState(
+                    isMasterEnabled = false,
+                    scoState = ScoConnectionState.DISCONNECTED,
+                    isWaitingForReconnect = prefs.autoEnableOnConnect,
+                )
+                _events.tryEmit(SystemMicEvent.Message(R.string.msg_no_device_selected))
                 requestTileRefresh()
+                stopForegroundAndSelf()
                 return@launch
             }
 
@@ -252,16 +246,14 @@ class SystemMicService : Service() {
         }
     }
 
-    private fun disableSystemMic(
-        persistMasterOff: Boolean,
-        keepAutoStandby: Boolean,
-    ) {
+    private fun disableSystemMic(persistMasterOff: Boolean) {
         routingJob?.cancel()
         routingJob = serviceScope.launch {
             bluetoothHelper.deactivateBluetoothSco()
 
             if (persistMasterOff) {
                 preferencesRepo.setMasterMicEnabled(false)
+                preferencesRepo.setResumeMicOnReconnect(false)
             }
 
             _state.value = SystemMicState(
@@ -269,18 +261,27 @@ class SystemMicService : Service() {
                 scoState = ScoConnectionState.DISCONNECTED,
                 activeDeviceName = null,
                 activeDeviceAddress = null,
-                isWaitingForReconnect = keepAutoStandby,
+                isWaitingForReconnect = false,
             )
             requestTileRefresh()
             stopForegroundAndSelf()
         }
     }
 
+    /**
+     * Triggered from BluetoothAutoReceiver on ACL_CONNECTED.
+     * 1. Resumes Bluetooth Mic SCO routing if auto-enable or master switch was ON.
+     * 2. Starts a single short Connect Voice Session if Voice Commands is ON (handling Android 14+
+     *    background microphone FGS restrictions safely with a fallback prompt notification).
+     */
     private fun handleAutoDeviceConnected(address: String?, name: String?) {
         routingJob?.cancel()
         routingJob = serviceScope.launch {
             val prefs = preferencesRepo.snapshot()
-            if (!prefs.autoEnableOnConnect) {
+            val wantMicRouting = prefs.autoEnableOnConnect || prefs.resumeMicOnReconnect || prefs.masterMicEnabled
+            val wantVoiceSession = prefs.voiceCommandsEnabled
+
+            if (!wantMicRouting && !wantVoiceSession) {
                 if (!_state.value.isMasterEnabled) stopForegroundAndSelf()
                 return@launch
             }
@@ -297,45 +298,101 @@ class SystemMicService : Service() {
             }
 
             val device = matched
-            if (device != null && matchesPreferred(device, prefs.preferredEarbudAddress, prefs.preferredEarbudName)) {
-                enableSystemMic(explicitDeviceId = device.id, persistMasterOn = true)
-            } else if (!_state.value.isMasterEnabled) {
-                stopForegroundAndSelf()
+            if (device == null || !matchesPreferred(device, prefs.preferredEarbudAddress, prefs.preferredEarbudName)) {
+                if (!_state.value.isMasterEnabled) {
+                    stopForegroundAndSelf()
+                }
+                return@launch
+            }
+
+            if (wantMicRouting) {
+                _state.value = SystemMicState(
+                    isMasterEnabled = true,
+                    scoState = ScoConnectionState.CONNECTING,
+                    activeDeviceName = device.name,
+                    activeDeviceAddress = device.address,
+                    isWaitingForReconnect = false,
+                )
+                promoteToForeground(
+                    title = getString(R.string.sysmic_notif_title_connecting),
+                    body = device.name,
+                    isCurrentlyOn = true,
+                )
+                requestTileRefresh()
+
+                val scoConnected = bluetoothHelper.activateBluetoothSco(device, timeoutMs = 6000L)
+                if (scoConnected) {
+                    preferencesRepo.setMasterMicEnabled(true)
+                    preferencesRepo.setResumeMicOnReconnect(true)
+                    _state.value = SystemMicState(
+                        isMasterEnabled = true,
+                        scoState = ScoConnectionState.CONNECTED,
+                        activeDeviceName = device.name,
+                        activeDeviceAddress = device.address,
+                        isWaitingForReconnect = false,
+                    )
+                    promoteToForeground(
+                        title = getString(R.string.sysmic_notif_title_on, device.name),
+                        body = getString(R.string.sysmic_notif_body_on),
+                        isCurrentlyOn = true,
+                    )
+                } else {
+                    preferencesRepo.setMasterMicEnabled(false)
+                    _state.value = SystemMicState(
+                        isMasterEnabled = false,
+                        scoState = ScoConnectionState.DISCONNECTED,
+                    )
+                }
+                requestTileRefresh()
+            }
+
+            if (wantVoiceSession) {
+                // Attempt to launch Connect Voice Session from this connectedDevice FGS.
+                // VoiceSessionService safely catches Android 14+ FGS blocks and posts a tap-to-listen notification.
+                VoiceSessionService.tryStartSession(applicationContext, manualTest = false)
+            }
+
+            // If System Mic routing wasn't requested (user only wanted Voice Commands), stop this
+            // connectedDevice service cleanly so zero extra foreground services remain after handoff.
+            if (!wantMicRouting || !_state.value.isMasterEnabled) {
+                delay(400L)
+                if (!_state.value.isMasterEnabled) {
+                    stopForegroundAndSelf()
+                }
             }
         }
     }
 
+    /**
+     * Feature 3: On earbud disconnect:
+     * - Immediately stop any active voice listening session.
+     * - Release SCO and set audio mode back to MODE_NORMAL (phone mic).
+     * - Shut down this foreground service so zero background battery is consumed while disconnected;
+     *   the lightweight manifest BluetoothAutoReceiver remains as standby for reconnect.
+     */
     private fun handleUnexpectedDisconnect() {
         routingJob?.cancel()
         routingJob = serviceScope.launch {
-            // Immediately release SCO and revert to phone mic (MODE_NORMAL)
+            VoiceSessionService.stopForDisconnect(applicationContext)
             bluetoothHelper.deactivateBluetoothSco()
-            val prefs = preferencesRepo.snapshot()
 
-            if (prefs.autoEnableOnConnect) {
-                _state.value = SystemMicState(
-                    isMasterEnabled = false,
-                    scoState = ScoConnectionState.DISCONNECTED,
-                    activeDeviceName = null,
-                    activeDeviceAddress = null,
-                    isWaitingForReconnect = true,
-                )
-                preferencesRepo.setMasterMicEnabled(false)
-                promoteToForeground(
-                    title = getString(R.string.sysmic_notif_title_off),
-                    body = getString(R.string.sysmic_notif_body_waiting),
-                    isCurrentlyOn = false,
-                )
-                requestTileRefresh()
-            } else {
-                preferencesRepo.setMasterMicEnabled(false)
-                _state.value = SystemMicState(
-                    isMasterEnabled = false,
-                    scoState = ScoConnectionState.DISCONNECTED,
-                )
-                requestTileRefresh()
-                stopForegroundAndSelf()
-            }
+            val prefs = preferencesRepo.snapshot()
+            val shouldResumeLater = _state.value.isMasterEnabled ||
+                prefs.masterMicEnabled ||
+                prefs.autoEnableOnConnect
+
+            preferencesRepo.setResumeMicOnReconnect(shouldResumeLater)
+            preferencesRepo.setMasterMicEnabled(false)
+
+            _state.value = SystemMicState(
+                isMasterEnabled = false,
+                scoState = ScoConnectionState.DISCONNECTED,
+                activeDeviceName = null,
+                activeDeviceAddress = null,
+                isWaitingForReconnect = shouldResumeLater,
+            )
+            requestTileRefresh()
+            stopForegroundAndSelf()
         }
     }
 
@@ -347,21 +404,16 @@ class SystemMicService : Service() {
                 preferredAddress = prefs.preferredEarbudAddress,
                 preferredName = prefs.preferredEarbudName,
             )
-            if (device != null && (prefs.masterMicEnabled || prefs.autoEnableOnConnect)) {
+            if (device != null && (prefs.masterMicEnabled || prefs.autoEnableOnConnect || prefs.resumeMicOnReconnect)) {
                 enableSystemMic(explicitDeviceId = device.id, persistMasterOn = true)
-            } else if (prefs.autoEnableOnConnect || prefs.startOnBoot) {
+            } else {
+                // No earbuds connected right now: exit cleanly so only BluetoothAutoReceiver waits in standby
                 _state.value = SystemMicState(
                     isMasterEnabled = false,
                     scoState = ScoConnectionState.DISCONNECTED,
-                    isWaitingForReconnect = true,
-                )
-                promoteToForeground(
-                    title = getString(R.string.sysmic_notif_title_off),
-                    body = getString(R.string.sysmic_notif_body_waiting),
-                    isCurrentlyOn = false,
+                    isWaitingForReconnect = prefs.autoEnableOnConnect || prefs.resumeMicOnReconnect,
                 )
                 requestTileRefresh()
-            } else {
                 stopForegroundAndSelf()
             }
         }
@@ -531,7 +583,12 @@ class SystemMicService : Service() {
                 putExtra(EXTRA_DEVICE_ADDRESS, address)
                 putExtra(EXTRA_DEVICE_NAME, name)
             }
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            val started = runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.isSuccess
+            if (!started) {
+                Log.w(TAG, "Unable to start SystemMicService from background on ACL_CONNECTED")
+            }
         }
 
         fun notifyAutoDisconnected(context: Context) {
