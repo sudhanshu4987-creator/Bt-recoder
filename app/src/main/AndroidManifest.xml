@@ -18,10 +18,15 @@
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
 
-    <!-- Foreground services: System Mic (connectedDevice) + WAV Record & Voice Session (microphone) -->
+    <!-- Foreground services: System Mic (connectedDevice), WAV/Voice (microphone), Game Recording (mediaProjection|microphone) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
+    <!-- Floating control bubble and optional facecam bubble -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- Notification visibility on Android 13+ (API 33+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -42,6 +47,12 @@
         android:required="true" />
     <uses-feature
         android:name="android.hardware.bluetooth"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.front"
         android:required="false" />
 
     <application
@@ -65,6 +76,37 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Translucent permission prompt Activity for fresh MediaProjection consent per session -->
+        <activity
+            android:name=".game.GameRecordActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:finishOnTaskLaunch="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.GameRecordTrampoline" />
+
+        <!-- Game Screen & Dual Audio Recorder Foreground Service -->
+        <service
+            android:name=".game.GameRecordService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
+
+        <!-- Quick Settings Tile for Game Recording Start/Stop -->
+        <service
+            android:name=".game.GameRecordTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_game_record_tile"
+            android:label="@string/qs_game_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
 
         <!-- System Mic Mode Foreground Service (keeps SCO/HFP open without holding AudioRecord) -->
         <service
@@ -101,7 +143,7 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- Quick Settings Tile for instant ON/OFF toggle -->
+        <!-- Quick Settings Tile for instant Bluetooth Mic ON/OFF toggle -->
         <service
             android:name=".service.BtMicTileService"
             android:exported="true"

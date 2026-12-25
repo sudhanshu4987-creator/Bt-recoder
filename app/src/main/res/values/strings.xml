@@ -62,4 +62,33 @@
     <string name="qs_subtitle_bt">Using BT mic</string>
     <string name="qs_subtitle_phone">Using phone mic</string>
     <string name="qs_subtitle_connecting">Connecting SCO…</string>
+
+    <!-- Game Recorder Quick Settings Tile & Foreground Notification -->
+    <string name="qs_game_tile_label">Game Record</string>
+    <string name="qs_game_subtitle_idle">Tap to record</string>
+    <string name="qs_game_subtitle_recording">Recording…</string>
+    <string name="qs_game_subtitle_paused">Paused</string>
+    <string name="game_channel_name">Game Screen Recording</string>
+    <string name="game_channel_desc">Shows live recording timer, pause, screenshot, and stop controls.</string>
+    <string name="game_notif_title_recording">Recording Game · %1$s</string>
+    <string name="game_notif_title_paused">Game Recording Paused</string>
+    <string name="game_notif_title_starting">Starting game recorder…</string>
+    <string name="game_notif_body_format">%1$s · %2$d fps · %3$s</string>
+    <string name="game_notif_action_pause">Pause</string>
+    <string name="game_notif_action_resume">Resume</string>
+    <string name="game_notif_action_stop">Stop</string>
+    <string name="game_notif_action_shot">Shot</string>
+    <string name="msg_game_saved">Saved video %1$s</string>
+    <string name="msg_game_autosaved_storage">Low storage — recording auto-saved safely (%1$s).</string>
+    <string name="msg_game_screenshot_saved">Screenshot saved to Pictures/GameRecordings.</string>
+    <string name="msg_game_screenshot_failed">Could not capture screenshot right now.</string>
+    <string name="msg_game_bt_switched_phone">Bluetooth disconnected — switched to phone mic seamlessly.</string>
+    <string name="msg_game_bt_switched_back">Bluetooth reconnected — switched back to earbuds mic.</string>
+    <string name="msg_game_projection_denied">Screen capture permission was cancelled.</string>
+    <string name="msg_game_start_failed">Could not start video encoder with selected settings.</string>
+    <string name="msg_game_trimmed">Saved trimmed clip %1$s</string>
+    <string name="msg_game_trim_failed">Could not trim this video clip.</string>
+    <string name="msg_game_renamed">Renamed to %1$s</string>
+    <string name="msg_game_rename_failed">Could not rename this video.</string>
+    <string name="share_video_chooser_title">Share Game Recording</string>
 </resources>

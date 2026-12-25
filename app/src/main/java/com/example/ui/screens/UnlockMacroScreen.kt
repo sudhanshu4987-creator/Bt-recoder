@@ -471,14 +471,14 @@ fun UnlockMacroScreen(
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = Color(0xFF04140B),
                             modifier = Modifier.size(22.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = strings.macroTestButton,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFF04140B),
                         )
                     }
                 }
@@ -567,8 +567,8 @@ private fun AccessibilityOnboardingCard(
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = strings.macroOpenA11ySettings,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (isEnabled) ios.blue else Color.White,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (isEnabled) ios.blue else Color(0xFF04140B),
                     )
                 }
             }
@@ -669,7 +669,7 @@ private fun InteractiveScreenshotCanvas(
                         Text(
                             text = (index + 1).toString(),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
+                            color = Color(0xFF04140B),
                         )
                     }
                 }
@@ -710,7 +710,7 @@ private fun MarkerListRow(
             Text(
                 text = orderNumber.toString(),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
+                color = Color(0xFF04140B),
             )
         }
 

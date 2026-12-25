@@ -487,10 +487,10 @@ private fun VoiceSessionHeroCard(
         animationSpec = tween(220),
         label = "voice_badge_color",
     )
-    val badgeIconTint: Color = if (isListening || isConnecting || voiceEnabled) {
-        Color.White
-    } else {
-        ios.labelSecondary
+    val badgeIconTint: Color = when {
+        isListening || voiceEnabled -> Color(0xFF04140B)
+        isConnecting -> Color.White
+        else -> ios.labelSecondary
     }
 
     IosInsetGroupedCard(
@@ -655,7 +655,7 @@ private fun VoiceSessionHeroCard(
                     Icon(
                         imageVector = if (isSessionActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = if (isSessionActive) Color.White else Color(0xFF04140B),
                         modifier = Modifier.size(21.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -665,8 +665,8 @@ private fun VoiceSessionHeroCard(
                         } else {
                             strings.voiceStartSessionNow
                         },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (isSessionActive) Color.White else Color(0xFF04140B),
                     )
                 }
             }
@@ -833,7 +833,7 @@ private fun VoiceCommandCheckboxRow(
             colors = CheckboxDefaults.colors(
                 checkedColor = ios.green,
                 uncheckedColor = ios.labelTertiary,
-                checkmarkColor = Color.White,
+                checkmarkColor = Color(0xFF04140B),
             ),
             modifier = Modifier.testTag(testTagName),
         )

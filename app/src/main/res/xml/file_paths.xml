@@ -6,4 +6,16 @@
     <files-path
         name="internal_bt_recordings"
         path="BTRecordings/" />
+    <external-files-path
+        name="game_recordings"
+        path="Movies/GameRecordings/" />
+    <files-path
+        name="internal_game_recordings"
+        path="GameRecordings/" />
+    <external-files-path
+        name="game_screenshots"
+        path="Pictures/GameRecordings/" />
+    <files-path
+        name="internal_game_screenshots"
+        path="GameScreenshots/" />
 </paths>

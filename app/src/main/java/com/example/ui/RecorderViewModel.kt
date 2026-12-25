@@ -37,9 +37,25 @@ import com.example.service.UnlockMacroAccessibilityService
 import com.example.service.VoiceSessionEvent
 import com.example.service.VoiceSessionService
 import com.example.service.VoiceSessionState
+import com.example.game.CodecCapabilityReport
+import com.example.game.DeviceHealthMonitor
+import com.example.game.DeviceHealthSnapshot
+import com.example.game.GameCodecCapabilities
+import com.example.game.GameMediaRepository
+import com.example.game.GamePreset
+import com.example.game.GameRecordActivity
+import com.example.game.GameRecordConfig
+import com.example.game.GameRecordEvent
+import com.example.game.GameRecordService
+import com.example.game.GameRecordState
+import com.example.game.VideoCodecType
+import com.example.game.VideoRecordingItem
+import com.example.game.VideoResolution
+import android.provider.Settings
 import com.example.voice.VoskModelManager
 import com.example.voice.VoskModelsState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,6 +64,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -58,6 +75,8 @@ data class PermissionStatus(
     val hasRecordAudio: Boolean = false,
     val hasBluetoothConnect: Boolean = true,
     val hasPostNotifications: Boolean = true,
+    val hasOverlayPermission: Boolean = false,
+    val hasCameraPermission: Boolean = false,
 ) {
     val hasCoreSystemMicPermissions: Boolean
         get() = hasBluetoothConnect
@@ -85,6 +104,17 @@ data class MainUiState(
     val recordings: List<RecordingItem> = emptyList(),
     val playbackState: PlaybackState = PlaybackState(),
     val micTestState: MicTestState = MicTestState(),
+    val gameRecordState: GameRecordState = GameRecordState(),
+    val gameConfig: GameRecordConfig = GameRecordConfig(),
+    val codecReport: CodecCapabilityReport = GameCodecCapabilities.evaluate(
+        VideoResolution.FHD_1080P,
+        60,
+        VideoCodecType.H264,
+        24,
+    ),
+    val deviceHealth: DeviceHealthSnapshot = DeviceHealthSnapshot(),
+    val videos: List<VideoRecordingItem> = emptyList(),
+    val isTrimmingVideo: Boolean = false,
 ) {
     val activeConnectedEarbud: BtInputDevice?
         get() {
@@ -117,7 +147,8 @@ data class MainUiState(
     val isUsingBluetoothMic: Boolean
         get() = systemMicState.usingBluetoothMic ||
             (recorderState.phase == RecordingPhase.RECORDING &&
-                recorderState.scoState == ScoConnectionState.CONNECTED)
+                recorderState.scoState == ScoConnectionState.CONNECTED) ||
+            (gameRecordState.isActive && gameRecordState.usingBluetoothMic)
 
     val canRecordWav: Boolean
         get() = permissionStatus.hasCoreRecordingPermissions &&
@@ -131,6 +162,7 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
     private val prefsRepo = UserPreferencesRepository(appContext)
     private val bluetoothHelper = BluetoothAudioHelper(appContext)
     private val recordingsRepo = RecordingsRepository(appContext)
+    private val gameMediaRepo = GameMediaRepository(appContext)
 
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
@@ -153,6 +185,9 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
     private val _batteryUnrestricted = MutableStateFlow(checkBatteryUnrestricted())
     private val _accessibilityEnabled = MutableStateFlow(checkAccessibilityEnabled())
     private val _recordings = MutableStateFlow<List<RecordingItem>>(emptyList())
+    private val _videos = MutableStateFlow<List<VideoRecordingItem>>(emptyList())
+    private val _isTrimming = MutableStateFlow(false)
+    private val _healthSnapshot = MutableStateFlow(DeviceHealthMonitor.snapshot(appContext))
     private val _prefsLoaded = MutableStateFlow(false)
 
     private val hardwareFlow = combine(
@@ -188,13 +223,38 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    private val gameSliceFlow = combine(
+        GameRecordService.state,
+        GameRecordService.config,
+        _healthSnapshot,
+        _videos,
+        _isTrimming,
+    ) { gameState, gameConfig, health, videos, trimming ->
+        val report = GameCodecCapabilities.evaluate(
+            requestedResolution = gameConfig.resolution,
+            requestedFps = gameConfig.fps,
+            requestedCodec = gameConfig.codec,
+            requestedBitrateMbps = gameConfig.bitrateMbps,
+        )
+        GameSlice(
+            gameState = gameState,
+            gameConfig = gameConfig,
+            codecReport = report,
+            health = health,
+            videos = videos,
+            isTrimming = trimming,
+        )
+    }
+
     val uiState: StateFlow<MainUiState> = combine(
         prefsRepo.preferencesFlow,
         _prefsLoaded,
         hardwareFlow,
         servicesFlow,
-        voiceSliceFlow,
-    ) { prefs, loaded, hw, svc, voice ->
+        combine(voiceSliceFlow, gameSliceFlow) { v, g -> v to g },
+    ) { prefs, loaded, hw, svc, vg ->
+        val voice = vg.first
+        val game = vg.second
         MainUiState(
             preferences = prefs,
             preferencesLoaded = loaded,
@@ -211,6 +271,12 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
             recordings = svc.recordings,
             playbackState = svc.playback,
             micTestState = svc.micTest,
+            gameRecordState = game.gameState,
+            gameConfig = game.gameConfig,
+            codecReport = game.codecReport,
+            deviceHealth = game.health,
+            videos = game.videos,
+            isTrimmingVideo = game.isTrimming,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -219,6 +285,7 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
             permissionStatus = checkCurrentPermissions(),
             isBatteryUnrestricted = checkBatteryUnrestricted(),
             isAccessibilityEnabled = checkAccessibilityEnabled(),
+            deviceHealth = DeviceHealthMonitor.snapshot(appContext),
         ),
     )
 
@@ -226,11 +293,47 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         bluetoothHelper.startMonitoring()
         VoskModelManager.refreshStatus(appContext)
         refreshRecordings()
+        refreshVideos()
         viewModelScope.launch {
-            prefsRepo.snapshot()
+            val loadedPrefs = prefsRepo.snapshot()
+            val initialConfig = GameRecordConfig(
+                resolution = VideoResolution.fromName(loadedPrefs.gameResolutionName),
+                fps = loadedPrefs.gameFps,
+                codec = VideoCodecType.fromName(loadedPrefs.gameCodecName),
+                bitrateMbps = loadedPrefs.gameBitrateMbps,
+                gameAudioVolume = loadedPrefs.gameAudioVolume,
+                micVolume = loadedPrefs.gameMicVolume,
+                noiseSuppression = loadedPrefs.gameNoiseSuppression,
+                micGain = loadedPrefs.gameMicGain,
+                pushToTalkEnabled = loadedPrefs.gamePushToTalk,
+                floatingBubbleEnabled = loadedPrefs.gameFloatingBubble,
+                facecamEnabled = loadedPrefs.gameFacecamEnabled,
+                activePresetId = loadedPrefs.activeGamePresetId,
+            )
+            GameRecordService.updateConfig(appContext, initialConfig)
+            micTestManager.updateSettings(
+                gain = initialConfig.micGain,
+                noiseSuppression = initialConfig.noiseSuppression,
+                pushToTalk = initialConfig.pushToTalkEnabled,
+            )
             _prefsLoaded.value = true
         }
+        startHealthPolling()
         observeServiceEvents()
+    }
+
+    private fun startHealthPolling() {
+        viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val p = uiState.value.preferences
+                _healthSnapshot.value = DeviceHealthMonitor.snapshot(
+                    context = appContext,
+                    preferredBtAddress = p.preferredEarbudAddress,
+                    preferredBtName = p.preferredEarbudName,
+                )
+                delay(4000L)
+            }
+        }
     }
 
     private fun observeServiceEvents() {
@@ -248,6 +351,24 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
                 when (event) {
                     is VoiceSessionEvent.Message -> {
                         _snackbarMessages.emit(appContext.getString(event.resId))
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            GameRecordService.events.collect { event ->
+                when (event) {
+                    is GameRecordEvent.MessageRes -> {
+                        val msg = if (event.arg != null) {
+                            appContext.getString(event.resId, event.arg)
+                        } else {
+                            appContext.getString(event.resId)
+                        }
+                        _snackbarMessages.emit(msg)
+                    }
+
+                    is GameRecordEvent.VideoSaved -> {
+                        refreshVideos()
                     }
                 }
             }
@@ -575,10 +696,201 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         micTestManager.stopTest()
     }
 
+    fun toggleLiveMicMonitor() {
+        val current = uiState.value
+        if (!current.permissionStatus.hasRecordAudio) {
+            _snackbarMessages.tryEmit(appContext.getString(R.string.permissions_denied_snackbar))
+            return
+        }
+        playerManager.stop()
+        val usingBt = current.systemMicState.usingBluetoothMic
+        val preferredInput = if (usingBt) {
+            current.activeConnectedEarbud?.let { bluetoothHelper.findPreferredInputDevice(it) }
+        } else {
+            null
+        }
+        micTestManager.updateSettings(
+            gain = current.gameConfig.micGain,
+            noiseSuppression = current.gameConfig.noiseSuppression,
+            pushToTalk = current.gameConfig.pushToTalkEnabled,
+        )
+        micTestManager.toggleLiveMonitor(
+            isBluetoothRoutingActive = usingBt,
+            preferredInput = preferredInput,
+        )
+    }
+
+    fun setPttPressed(pressed: Boolean) {
+        micTestManager.setPttPressed(pressed)
+    }
+
+    // ---- Game Recorder Actions ----
+
+    fun startOrStopGameRecording() {
+        val current = uiState.value
+        if (current.gameRecordState.isActive) {
+            GameRecordService.stopRecording(appContext)
+            return
+        }
+        if (!current.permissionStatus.hasRecordAudio) {
+            _snackbarMessages.tryEmit(appContext.getString(R.string.permissions_denied_snackbar))
+            return
+        }
+        val activePresetName = current.preferences.gamePresets
+            .firstOrNull { it.id == current.gameConfig.activePresetId }
+            ?.gameName
+        // Always launch GameRecordActivity so a fresh MediaProjection consent prompt is shown every session
+        GameRecordActivity.launch(appContext, presetLabel = activePresetName)
+    }
+
+    fun toggleGamePauseResume() {
+        GameRecordService.togglePauseResume(appContext)
+    }
+
+    fun takeGameScreenshot() {
+        GameRecordService.requestScreenshot(appContext)
+    }
+
+    fun toggleGameMicMute() {
+        GameRecordService.toggleMicMute(appContext)
+    }
+
+    fun updateGameConfig(transform: (GameRecordConfig) -> GameRecordConfig) {
+        val updated = transform(GameRecordService.config.value)
+        GameRecordService.updateConfig(appContext, updated)
+        micTestManager.updateSettings(
+            gain = updated.micGain,
+            noiseSuppression = updated.noiseSuppression,
+            pushToTalk = updated.pushToTalkEnabled,
+        )
+        viewModelScope.launch {
+            prefsRepo.saveGameConfig(updated)
+        }
+    }
+
+    fun applyMaxPreset() {
+        val report = GameCodecCapabilities.evaluate(
+            requestedResolution = VideoResolution.UHD_4K,
+            requestedFps = 120,
+            requestedCodec = VideoCodecType.HEVC,
+            requestedBitrateMbps = 100,
+        )
+        updateGameConfig { cfg ->
+            cfg.copy(
+                resolution = report.maxPresetResolution,
+                fps = report.maxPresetFps,
+                codec = report.maxPresetCodec,
+                bitrateMbps = report.maxPresetBitrateMbps,
+                activePresetId = null,
+            )
+        }
+    }
+
+    fun saveGamePreset(gameName: String) {
+        val trimmed = gameName.trim().take(28)
+        if (trimmed.isEmpty()) return
+        val cfg = GameRecordService.config.value
+        val newPreset = GamePreset(
+            id = UUID.randomUUID().toString(),
+            gameName = trimmed,
+            resolution = cfg.resolution,
+            fps = cfg.fps,
+            codec = cfg.codec,
+            bitrateMbps = cfg.bitrateMbps,
+            gameAudioVolume = cfg.gameAudioVolume,
+            micVolume = cfg.micVolume,
+            facecamEnabled = cfg.facecamEnabled,
+            noiseSuppression = cfg.noiseSuppression,
+        )
+        viewModelScope.launch {
+            val updatedList = (uiState.value.preferences.gamePresets + newPreset).takeLast(12)
+            prefsRepo.saveGamePresets(updatedList)
+            updateGameConfig { it.copy(activePresetId = newPreset.id) }
+        }
+    }
+
+    fun applyGamePreset(preset: GamePreset) {
+        updateGameConfig { cfg ->
+            cfg.copy(
+                resolution = preset.resolution,
+                fps = preset.fps,
+                codec = preset.codec,
+                bitrateMbps = preset.bitrateMbps,
+                gameAudioVolume = preset.gameAudioVolume,
+                micVolume = preset.micVolume,
+                facecamEnabled = preset.facecamEnabled,
+                noiseSuppression = preset.noiseSuppression,
+                activePresetId = preset.id,
+            )
+        }
+    }
+
+    fun deleteGamePreset(presetId: String) {
+        viewModelScope.launch {
+            val updatedList = uiState.value.preferences.gamePresets.filterNot { it.id == presetId }
+            prefsRepo.saveGamePresets(updatedList)
+            if (GameRecordService.config.value.activePresetId == presetId) {
+                updateGameConfig { it.copy(activePresetId = null) }
+            }
+        }
+    }
+
+    // ---- Video Library Actions ----
+
+    fun refreshVideos() {
+        viewModelScope.launch {
+            _videos.value = gameMediaRepo.loadVideos()
+        }
+    }
+
+    fun buildVideoShareIntent(item: VideoRecordingItem): Intent {
+        return gameMediaRepo.buildShareIntent(item)
+    }
+
+    fun renameVideo(item: VideoRecordingItem, newName: String) {
+        viewModelScope.launch {
+            val renamed = gameMediaRepo.renameVideo(item, newName)
+            if (renamed != null) {
+                refreshVideos()
+                _snackbarMessages.emit(appContext.getString(R.string.msg_game_renamed, renamed))
+            } else {
+                _snackbarMessages.emit(appContext.getString(R.string.msg_game_rename_failed))
+            }
+        }
+    }
+
+    fun trimVideo(item: VideoRecordingItem, startMs: Long, endMs: Long) {
+        viewModelScope.launch {
+            _isTrimming.value = true
+            val savedName = gameMediaRepo.trimVideo(item, startMs, endMs)
+            _isTrimming.value = false
+            if (savedName != null) {
+                refreshVideos()
+                _snackbarMessages.emit(appContext.getString(R.string.msg_game_trimmed, savedName))
+            } else {
+                _snackbarMessages.emit(appContext.getString(R.string.msg_game_trim_failed))
+            }
+        }
+    }
+
+    fun deleteVideo(item: VideoRecordingItem) {
+        viewModelScope.launch {
+            if (gameMediaRepo.deleteVideo(item)) {
+                refreshVideos()
+            }
+        }
+    }
+
     fun refreshSystemStatus() {
         _permissionStatus.value = checkCurrentPermissions()
         _batteryUnrestricted.value = checkBatteryUnrestricted()
         _accessibilityEnabled.value = checkAccessibilityEnabled()
+        val p = uiState.value.preferences
+        _healthSnapshot.value = DeviceHealthMonitor.snapshot(
+            context = appContext,
+            preferredBtAddress = p.preferredEarbudAddress,
+            preferredBtName = p.preferredEarbudName,
+        )
         VoskModelManager.refreshStatus(appContext)
         refreshDevices()
     }
@@ -657,10 +969,18 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
             true
         }
 
+        val hasOverlay = Settings.canDrawOverlays(appContext)
+        val hasCamera = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+
         return PermissionStatus(
             hasRecordAudio = hasRecord,
             hasBluetoothConnect = hasBtConnect,
             hasPostNotifications = hasNotif,
+            hasOverlayPermission = hasOverlay,
+            hasCameraPermission = hasCamera,
         )
     }
 
@@ -700,5 +1020,14 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         val voiceSession: VoiceSessionState,
         val voskModels: VoskModelsState,
         val isAccessibilityEnabled: Boolean,
+    )
+
+    private data class GameSlice(
+        val gameState: GameRecordState,
+        val gameConfig: GameRecordConfig,
+        val codecReport: CodecCapabilityReport,
+        val health: DeviceHealthSnapshot,
+        val videos: List<VideoRecordingItem>,
+        val isTrimming: Boolean,
     )
 }

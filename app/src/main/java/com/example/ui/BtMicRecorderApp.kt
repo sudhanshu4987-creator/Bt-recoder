@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -22,10 +23,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BluetoothAudio
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -50,23 +51,25 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.audio.RecordingItem
+import com.example.game.VideoRecordingItem
 import com.example.ui.components.EarbudPickerBottomSheet
 import com.example.ui.components.IosAlertDialog
 import com.example.ui.components.IosFrostedBottomTabBar
 import com.example.ui.components.IosTabItem
 import com.example.ui.i18n.rememberUiStrings
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.OnboardingScreen
-import com.example.ui.screens.RecordTabScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.UnlockMacroScreen
 import com.example.ui.screens.VoiceTabScreen
 import com.example.ui.theme.LocalIosColors
 
 private enum class AppTab(val index: Int) {
-    HOME(0),
-    VOICE(1),
-    RECORD(2),
+    RECORD(0),
+    LIBRARY(1),
+    VOICE(2),
     SETTINGS(3),
 }
 
@@ -81,11 +84,12 @@ fun BtMicRecorderApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = rememberUiStrings(uiState.preferences.appLanguage)
 
-    var selectedTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+    var selectedTab by rememberSaveable { mutableStateOf(AppTab.RECORD) }
     var showUnlockMacroEditor by rememberSaveable { mutableStateOf(false) }
     var showEarbudPicker by remember { mutableStateOf(false) }
     var showPermissionsSettingsDialog by remember { mutableStateOf(false) }
     var permissionRequestCount by rememberSaveable { mutableStateOf(0) }
+    var pendingEnableFacecam by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(openVoiceTabSignal) {
@@ -95,13 +99,37 @@ fun BtMicRecorderApp(
         }
     }
 
+    val openOverlaySettings: () -> Unit = {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.refreshSystemStatus()
+        if (granted && pendingEnableFacecam) {
+            pendingEnableFacecam = false
+            if (!Settings.canDrawOverlays(context)) {
+                openOverlaySettings()
+            } else {
+                viewModel.updateGameConfig { it.copy(facecamEnabled = true) }
+            }
+        } else {
+            pendingEnableFacecam = false
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
         viewModel.refreshSystemStatus()
         permissionRequestCount += 1
         val coreDenied = results.entries.any { (perm, granted) ->
-            !granted && perm != android.Manifest.permission.POST_NOTIFICATIONS
+            !granted && perm != Manifest.permission.POST_NOTIFICATIONS
         }
         if (coreDenied && permissionRequestCount >= 2) {
             showPermissionsSettingsDialog = true
@@ -117,12 +145,13 @@ fun BtMicRecorderApp(
         }
     }
 
-    // Refresh permissions, accessibility, battery status, devices, models & recordings on resume
+    // Refresh permissions, accessibility, battery status, devices, models, videos & recordings on resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshSystemStatus()
                 viewModel.refreshRecordings()
+                viewModel.refreshVideos()
             } else if (event == Lifecycle.Event.ON_STOP) {
                 viewModel.stopPlayback()
                 viewModel.stopMicTest()
@@ -174,8 +203,17 @@ fun BtMicRecorderApp(
         }
     }
 
-    val shareRecording: (com.example.audio.RecordingItem) -> Unit = { item ->
+    val shareWavRecording: (RecordingItem) -> Unit = { item ->
         val shareIntent = viewModel.buildShareIntent(item)
+        val chooser = Intent.createChooser(
+            shareIntent,
+            context.getString(R.string.share_chooser_title),
+        )
+        runCatching { context.startActivity(chooser) }
+    }
+
+    val shareVideoRecording: (VideoRecordingItem) -> Unit = { item ->
+        val shareIntent = viewModel.buildVideoShareIntent(item)
         val chooser = Intent.createChooser(
             shareIntent,
             context.getString(R.string.share_chooser_title),
@@ -193,7 +231,6 @@ fun BtMicRecorderApp(
         return
     }
 
-    // Friendly 3-page iOS Onboarding before requesting permissions
     AnimatedVisibility(
         visible = !uiState.preferences.onboardingCompleted,
         enter = fadeIn(tween(220)),
@@ -213,32 +250,33 @@ fun BtMicRecorderApp(
 
     if (!uiState.preferences.onboardingCompleted) return
 
-    if (!showUnlockMacroEditor && selectedTab != AppTab.HOME) {
+    if (!showUnlockMacroEditor && selectedTab != AppTab.RECORD) {
         BackHandler {
-            selectedTab = AppTab.HOME
+            selectedTab = AppTab.RECORD
         }
     }
 
-    val tabs = remember(strings, uiState.recordings.size) {
+    val totalLibraryCount = uiState.videos.size + uiState.recordings.size
+    val tabs = remember(strings, totalLibraryCount) {
         listOf(
             IosTabItem(
-                id = AppTab.HOME.name,
-                label = strings.tabHome,
-                icon = Icons.Rounded.BluetoothAudio,
-                testTag = "ios_tab_home",
+                id = AppTab.RECORD.name,
+                label = strings.tabRecord,
+                icon = Icons.Rounded.FiberManualRecord,
+                testTag = "ios_tab_record",
+            ),
+            IosTabItem(
+                id = AppTab.LIBRARY.name,
+                label = strings.tabLibrary,
+                icon = Icons.Rounded.VideoLibrary,
+                badgeCount = totalLibraryCount,
+                testTag = "ios_tab_library",
             ),
             IosTabItem(
                 id = AppTab.VOICE.name,
                 label = strings.tabVoice,
                 icon = Icons.Rounded.RecordVoiceOver,
                 testTag = "ios_tab_voice",
-            ),
-            IosTabItem(
-                id = AppTab.RECORD.name,
-                label = strings.tabRecord,
-                icon = Icons.Rounded.GraphicEq,
-                badgeCount = uiState.recordings.size,
-                testTag = "ios_tab_record",
             ),
             IosTabItem(
                 id = AppTab.SETTINGS.name,
@@ -254,7 +292,6 @@ fun BtMicRecorderApp(
             .fillMaxSize()
             .background(ios.groupedBackground),
     ) {
-        // Main 4-tab content
         AnimatedContent(
             targetState = selectedTab,
             modifier = Modifier.fillMaxSize(),
@@ -263,12 +300,46 @@ fun BtMicRecorderApp(
                 (fadeIn(tween(220)) + slideInHorizontally(tween(240)) { it / 10 * direction }) togetherWith
                     (fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { -it / 10 * direction })
             },
-            label = "ios_tab_transition",
+            label = "game_tab_transition",
         ) { tab ->
             when (tab) {
-                AppTab.HOME -> HomeScreen(
+                AppTab.RECORD -> HomeScreen(
                     uiState = uiState,
                     strings = strings,
+                    onStartOrStopGameRecording = {
+                        if (!uiState.gameRecordState.isActive && !uiState.permissionStatus.hasRecordAudio) {
+                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        } else {
+                            viewModel.startOrStopGameRecording()
+                        }
+                    },
+                    onToggleGamePauseResume = viewModel::toggleGamePauseResume,
+                    onTakeGameScreenshot = viewModel::takeGameScreenshot,
+                    onToggleGameMicMute = viewModel::toggleGameMicMute,
+                    onUpdateGameConfig = viewModel::updateGameConfig,
+                    onApplyMaxPreset = viewModel::applyMaxPreset,
+                    onSaveGamePreset = viewModel::saveGamePreset,
+                    onApplyGamePreset = viewModel::applyGamePreset,
+                    onDeleteGamePreset = viewModel::deleteGamePreset,
+                    onToggleFloatingBubble = { enable ->
+                        if (enable && !Settings.canDrawOverlays(context)) {
+                            openOverlaySettings()
+                        } else {
+                            viewModel.updateGameConfig { it.copy(floatingBubbleEnabled = enable) }
+                        }
+                    },
+                    onToggleFacecam = { enable ->
+                        if (!enable) {
+                            viewModel.updateGameConfig { it.copy(facecamEnabled = false) }
+                        } else if (!uiState.permissionStatus.hasCameraPermission) {
+                            pendingEnableFacecam = true
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        } else if (!Settings.canDrawOverlays(context)) {
+                            openOverlaySettings()
+                        } else {
+                            viewModel.updateGameConfig { it.copy(facecamEnabled = true) }
+                        }
+                    },
                     onToggleMasterMic = { enabled ->
                         if (enabled && !uiState.permissionStatus.hasCoreSystemMicPermissions) {
                             permissionLauncher.launch(viewModel.requiredRuntimePermissions())
@@ -285,6 +356,30 @@ fun BtMicRecorderApp(
                     onRequestPermissions = {
                         permissionLauncher.launch(viewModel.requiredRuntimePermissions())
                     },
+                )
+
+                AppTab.LIBRARY -> LibraryScreen(
+                    uiState = uiState,
+                    strings = strings,
+                    onOpenEarbudPicker = {
+                        viewModel.refreshDevices()
+                        showEarbudPicker = true
+                    },
+                    onToggleWavRecord = {
+                        if (!uiState.permissionStatus.hasCoreRecordingPermissions) {
+                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        } else {
+                            viewModel.toggleWavRecording()
+                        }
+                    },
+                    onToggleWavPlayback = viewModel::togglePlayback,
+                    onSeekWavPlayback = viewModel::seekPlayback,
+                    onShareWav = shareWavRecording,
+                    onDeleteWav = viewModel::deleteRecording,
+                    onRenameVideo = viewModel::renameVideo,
+                    onTrimVideo = viewModel::trimVideo,
+                    onShareVideo = shareVideoRecording,
+                    onDeleteVideo = viewModel::deleteVideo,
                 )
 
                 AppTab.VOICE -> VoiceTabScreen(
@@ -312,26 +407,6 @@ fun BtMicRecorderApp(
                     onOpenUnlockMacroEditor = { showUnlockMacroEditor = true },
                 )
 
-                AppTab.RECORD -> RecordTabScreen(
-                    uiState = uiState,
-                    strings = strings,
-                    onOpenEarbudPicker = {
-                        viewModel.refreshDevices()
-                        showEarbudPicker = true
-                    },
-                    onToggleRecord = {
-                        if (!uiState.permissionStatus.hasCoreRecordingPermissions) {
-                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
-                        } else {
-                            viewModel.toggleWavRecording()
-                        }
-                    },
-                    onTogglePlayback = viewModel::togglePlayback,
-                    onSeekPlayback = viewModel::seekPlayback,
-                    onShareRecording = shareRecording,
-                    onDeleteRecording = viewModel::deleteRecording,
-                )
-
                 AppTab.SETTINGS -> SettingsScreen(
                     uiState = uiState,
                     strings = strings,
@@ -357,11 +432,19 @@ fun BtMicRecorderApp(
                             viewModel.toggleMicSourceTest()
                         }
                     },
+                    onToggleLiveMicMonitor = {
+                        if (!uiState.permissionStatus.hasRecordAudio) {
+                            permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        } else {
+                            viewModel.toggleLiveMicMonitor()
+                        }
+                    },
+                    onSetPttPressed = viewModel::setPttPressed,
+                    onUpdateGameConfig = viewModel::updateGameConfig,
                 )
             }
         }
 
-        // Translucent frosted iOS bottom tab bar (hidden when inside full-screen Unlock Macro editor)
         AnimatedVisibility(
             visible = !showUnlockMacroEditor,
             enter = fadeIn(tween(180)),
@@ -373,8 +456,9 @@ fun BtMicRecorderApp(
                 selectedId = selectedTab.name,
                 onSelect = { tabName ->
                     selectedTab = AppTab.valueOf(tabName)
-                    if (selectedTab == AppTab.RECORD) {
+                    if (selectedTab == AppTab.LIBRARY) {
                         viewModel.refreshRecordings()
+                        viewModel.refreshVideos()
                     } else if (selectedTab == AppTab.VOICE) {
                         viewModel.refreshSystemStatus()
                     }
@@ -382,7 +466,6 @@ fun BtMicRecorderApp(
             )
         }
 
-        // Full-screen iOS slide-over Unlock Macro Editor
         AnimatedVisibility(
             visible = showUnlockMacroEditor,
             enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)),
@@ -411,7 +494,6 @@ fun BtMicRecorderApp(
             )
         }
 
-        // Floating iOS pill Snackbar positioned cleanly above the bottom tab bar
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
@@ -425,8 +507,8 @@ fun BtMicRecorderApp(
         ) { data ->
             Snackbar(
                 shape = RoundedCornerShape(16.dp),
-                containerColor = if (ios.isDark) ios.secondaryFill else ios.labelPrimary,
-                contentColor = if (ios.isDark) ios.labelPrimary else ios.cardSurface,
+                containerColor = ios.secondaryFill,
+                contentColor = ios.labelPrimary,
             ) {
                 Text(
                     text = data.visuals.message,
@@ -457,7 +539,7 @@ fun BtMicRecorderApp(
             title = strings.permCardTitle,
             message = strings.permCardBody,
             confirmText = strings.permOpenSettings,
-            confirmColor = ios.blue,
+            confirmColor = ios.green,
             dismissText = strings.recCancel,
             onConfirm = {
                 showPermissionsSettingsDialog = false

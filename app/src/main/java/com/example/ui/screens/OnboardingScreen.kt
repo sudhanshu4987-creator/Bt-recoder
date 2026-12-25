@@ -242,7 +242,7 @@ fun OnboardingScreen(
                 Text(
                     text = if (isLastPage) strings.onboardGrantAndStart else strings.onboardNext,
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
+                    color = Color(0xFF04140B),
                 )
             }
         }

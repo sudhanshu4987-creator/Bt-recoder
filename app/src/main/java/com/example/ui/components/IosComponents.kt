@@ -501,7 +501,7 @@ fun IosFrostedBottomTabBar(
             modifier = Modifier
                 .matchParentSize()
                 .background(
-                    if (ios.isDark) Color(0xD8141416) else Color(0xDCF8F8FA),
+                    if (ios.isDark) Color(0xE0070A0E) else Color(0xDCF8F8FA),
                 ),
         )
 

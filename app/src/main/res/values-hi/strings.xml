@@ -62,4 +62,33 @@
     <string name="qs_subtitle_bt">ब्लूटूथ माइक सक्रिय</string>
     <string name="qs_subtitle_phone">फोन माइक सक्रिय</string>
     <string name="qs_subtitle_connecting">SCO कनेक्ट हो रहा है…</string>
+
+    <!-- Game Recorder Quick Settings Tile & Foreground Notification -->
+    <string name="qs_game_tile_label">गेम रिकॉर्ड</string>
+    <string name="qs_game_subtitle_idle">रिकॉर्ड करने के लिए टैप करें</string>
+    <string name="qs_game_subtitle_recording">रिकॉर्डिंग जारी…</string>
+    <string name="qs_game_subtitle_paused">रुका हुआ</string>
+    <string name="game_channel_name">गेम स्क्रीन रिकॉर्डिंग</string>
+    <string name="game_channel_desc">लाइव टाइमर, पॉज़, स्क्रीनशॉट और स्टॉप बटन दिखाता है।</string>
+    <string name="game_notif_title_recording">गेम रिकॉर्डिंग · %1$s</string>
+    <string name="game_notif_title_paused">गेम रिकॉर्डिंग पॉज़</string>
+    <string name="game_notif_title_starting">गेम रिकॉर्डर शुरू हो रहा है…</string>
+    <string name="game_notif_body_format">%1$s · %2$d fps · %3$s</string>
+    <string name="game_notif_action_pause">पॉज़</string>
+    <string name="game_notif_action_resume">जारी रखें</string>
+    <string name="game_notif_action_stop">रोकें</string>
+    <string name="game_notif_action_shot">स्क्रीनशॉट</string>
+    <string name="msg_game_saved">वीडियो सेव हुआ: %1$s</string>
+    <string name="msg_game_autosaved_storage">कम स्टोरेज — रिकॉर्डिंग सुरक्षित सेव हो गई (%1$s)।</string>
+    <string name="msg_game_screenshot_saved">स्क्रीनशॉट Pictures/GameRecordings में सेव हुआ।</string>
+    <string name="msg_game_screenshot_failed">अभी स्क्रीनशॉट नहीं लिया जा सका।</string>
+    <string name="msg_game_bt_switched_phone">ब्लूटूथ डिस्कनेक्ट — फोन माइक पर स्विच हो गया।</string>
+    <string name="msg_game_bt_switched_back">ब्लूटूथ रीकनेक्ट — वापस ईयरबड्स माइक पर स्विच हो गया।</string>
+    <string name="msg_game_projection_denied">स्क्रीन कैप्चर अनुमति रद्द की गई।</string>
+    <string name="msg_game_start_failed">चुनी गई सेटिंग्स पर वीडियो एनकोडर शुरू नहीं हो सका।</string>
+    <string name="msg_game_trimmed">ट्रिम क्लिप सेव हुई: %1$s</string>
+    <string name="msg_game_trim_failed">यह वीडियो क्लिप ट्रिम नहीं हो सकी।</string>
+    <string name="msg_game_renamed">नया नाम: %1$s</string>
+    <string name="msg_game_rename_failed">वीडियो का नाम नहीं बदला जा सका।</string>
+    <string name="share_video_chooser_title">गेम रिकॉर्डिंग शेयर करें</string>
 </resources>
