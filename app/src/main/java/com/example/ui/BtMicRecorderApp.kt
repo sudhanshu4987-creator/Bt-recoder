@@ -6,7 +6,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -62,7 +61,6 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.UnlockMacroScreen
 import com.example.ui.screens.VoiceTabScreen
 import com.example.ui.theme.LocalIosColors
 
@@ -85,7 +83,6 @@ fun BtMicRecorderApp(
     val strings = rememberUiStrings(uiState.preferences.appLanguage)
 
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.RECORD) }
-    var showUnlockMacroEditor by rememberSaveable { mutableStateOf(false) }
     var showEarbudPicker by remember { mutableStateOf(false) }
     var showPermissionsSettingsDialog by remember { mutableStateOf(false) }
     var permissionRequestCount by rememberSaveable { mutableStateOf(0) }
@@ -94,7 +91,6 @@ fun BtMicRecorderApp(
 
     LaunchedEffect(openVoiceTabSignal) {
         if (openVoiceTabSignal > 0) {
-            showUnlockMacroEditor = false
             selectedTab = AppTab.VOICE
         }
     }
@@ -136,15 +132,6 @@ fun BtMicRecorderApp(
         }
     }
 
-    // Zero-permission Android Photo Picker for selecting Lock Screen screenshot
-    val screenshotPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            viewModel.saveUnlockScreenshot(uri)
-        }
-    }
-
     // Refresh permissions, accessibility, battery status, devices, models, videos & recordings on resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -180,12 +167,6 @@ fun BtMicRecorderApp(
 
     val openBluetoothSettings: () -> Unit = {
         val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
-    }
-
-    val openAccessibilitySettings: () -> Unit = {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
     }
@@ -250,7 +231,7 @@ fun BtMicRecorderApp(
 
     if (!uiState.preferences.onboardingCompleted) return
 
-    if (!showUnlockMacroEditor && selectedTab != AppTab.RECORD) {
+    if (selectedTab != AppTab.RECORD) {
         BackHandler {
             selectedTab = AppTab.RECORD
         }
@@ -393,9 +374,7 @@ fun BtMicRecorderApp(
                     },
                     onDownloadModels = viewModel::downloadVoskModels,
                     onSelectDurationSec = viewModel::setVoiceSessionDurationSec,
-                    onToggleCmdUnlock = viewModel::setCmdUnlockEnabled,
                     onToggleCmdData = viewModel::setCmdDataEnabled,
-                    onSetAllowUnlockByVoice = viewModel::setAllowUnlockByVoice,
                     onStartSessionNow = {
                         if (!uiState.permissionStatus.hasCoreRecordingPermissions) {
                             permissionLauncher.launch(viewModel.requiredRuntimePermissions())
@@ -404,7 +383,6 @@ fun BtMicRecorderApp(
                         }
                     },
                     onStopSessionNow = viewModel::stopVoiceSessionNow,
-                    onOpenUnlockMacroEditor = { showUnlockMacroEditor = true },
                 )
 
                 AppTab.SETTINGS -> SettingsScreen(
@@ -445,54 +423,20 @@ fun BtMicRecorderApp(
             }
         }
 
-        AnimatedVisibility(
-            visible = !showUnlockMacroEditor,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(140)),
+        IosFrostedBottomTabBar(
+            tabs = tabs,
+            selectedId = selectedTab.name,
+            onSelect = { tabName ->
+                selectedTab = AppTab.valueOf(tabName)
+                if (selectedTab == AppTab.LIBRARY) {
+                    viewModel.refreshRecordings()
+                    viewModel.refreshVideos()
+                } else if (selectedTab == AppTab.VOICE) {
+                    viewModel.refreshSystemStatus()
+                }
+            },
             modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            IosFrostedBottomTabBar(
-                tabs = tabs,
-                selectedId = selectedTab.name,
-                onSelect = { tabName ->
-                    selectedTab = AppTab.valueOf(tabName)
-                    if (selectedTab == AppTab.LIBRARY) {
-                        viewModel.refreshRecordings()
-                        viewModel.refreshVideos()
-                    } else if (selectedTab == AppTab.VOICE) {
-                        viewModel.refreshSystemStatus()
-                    }
-                },
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showUnlockMacroEditor,
-            enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)),
-            exit = slideOutHorizontally(tween(240)) { it } + fadeOut(tween(180)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            UnlockMacroScreen(
-                uiState = uiState,
-                strings = strings,
-                onBack = { showUnlockMacroEditor = false },
-                onPickScreenshot = {
-                    screenshotPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                },
-                onAddMarker = viewModel::addUnlockMarker,
-                onUpdateMarkerPosition = viewModel::updateUnlockMarkerPosition,
-                onDeleteMarker = viewModel::deleteUnlockMarker,
-                onMoveMarker = viewModel::moveUnlockMarker,
-                onClearMarkers = viewModel::clearUnlockMarkers,
-                onSetTapDelayMs = viewModel::setUnlockTapDelayMs,
-                onSetWakeAndSwipeFirst = viewModel::setUnlockWakeAndSwipeFirst,
-                onSetAllowUnlockByVoice = viewModel::setAllowUnlockByVoice,
-                onOpenAccessibilitySettings = openAccessibilitySettings,
-                onTestMacro = viewModel::testUnlockMacro,
-            )
-        }
+        )
 
         SnackbarHost(
             hostState = snackbarHostState,
@@ -500,7 +444,7 @@ fun BtMicRecorderApp(
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(
-                    bottom = if (showUnlockMacroEditor) 18.dp else 72.dp,
+                    bottom = 72.dp,
                     start = 16.dp,
                     end = 16.dp,
                 ),

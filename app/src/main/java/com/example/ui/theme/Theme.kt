@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Semantic theme palette shared across all screens (preserves LocalIosColors name
- * so existing Voice/UnlockMacro/Record components seamlessly adopt the dark gaming theme).
+ * so existing Voice/Record components seamlessly adopt the dark gaming theme).
  */
 @Immutable
 data class IosColors(

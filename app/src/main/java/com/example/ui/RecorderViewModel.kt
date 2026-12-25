@@ -23,7 +23,6 @@ import com.example.audio.RecordingItem
 import com.example.audio.RecordingsRepository
 import com.example.audio.ScoConnectionState
 import com.example.data.AppLanguage
-import com.example.data.TapMarker
 import com.example.data.UserPreferences
 import com.example.data.UserPreferencesRepository
 import com.example.service.RecorderEvent
@@ -33,7 +32,6 @@ import com.example.service.RecordingPhase
 import com.example.service.SystemMicEvent
 import com.example.service.SystemMicService
 import com.example.service.SystemMicState
-import com.example.service.UnlockMacroAccessibilityService
 import com.example.service.VoiceSessionEvent
 import com.example.service.VoiceSessionService
 import com.example.service.VoiceSessionState
@@ -67,8 +65,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 import java.util.UUID
 
 data class PermissionStatus(
@@ -93,7 +89,6 @@ data class MainUiState(
     val preferencesLoaded: Boolean = false,
     val permissionStatus: PermissionStatus = PermissionStatus(),
     val isBatteryUnrestricted: Boolean = false,
-    val isAccessibilityEnabled: Boolean = false,
     val connectedDevices: List<BtInputDevice> = emptyList(),
     val pairedDevices: List<PairedBtDevice> = emptyList(),
     val systemMicState: SystemMicState = SystemMicState(),
@@ -183,7 +178,6 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
 
     private val _permissionStatus = MutableStateFlow(checkCurrentPermissions())
     private val _batteryUnrestricted = MutableStateFlow(checkBatteryUnrestricted())
-    private val _accessibilityEnabled = MutableStateFlow(checkAccessibilityEnabled())
     private val _recordings = MutableStateFlow<List<RecordingItem>>(emptyList())
     private val _videos = MutableStateFlow<List<VideoRecordingItem>>(emptyList())
     private val _isTrimming = MutableStateFlow(false)
@@ -213,13 +207,10 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
     private val voiceSliceFlow = combine(
         VoiceSessionService.state,
         VoskModelManager.state,
-        _accessibilityEnabled,
-        UnlockMacroAccessibilityService.isServiceRunning,
-    ) { voiceSession, voskModels, a11ySetting, a11yRunning ->
+    ) { voiceSession, voskModels ->
         VoiceSlice(
             voiceSession = voiceSession,
             voskModels = voskModels,
-            isAccessibilityEnabled = a11ySetting || a11yRunning,
         )
     }
 
@@ -260,7 +251,6 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
             preferencesLoaded = loaded,
             permissionStatus = hw.perms,
             isBatteryUnrestricted = hw.batteryUnrestricted,
-            isAccessibilityEnabled = voice.isAccessibilityEnabled,
             connectedDevices = hw.connected,
             pairedDevices = hw.paired,
             systemMicState = svc.sysMic,
@@ -284,7 +274,6 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         initialValue = MainUiState(
             permissionStatus = checkCurrentPermissions(),
             isBatteryUnrestricted = checkBatteryUnrestricted(),
-            isAccessibilityEnabled = checkAccessibilityEnabled(),
             deviceHealth = DeviceHealthMonitor.snapshot(appContext),
         ),
     )
@@ -484,21 +473,9 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setCmdUnlockEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            prefsRepo.setCmdUnlockEnabled(enabled)
-        }
-    }
-
     fun setCmdDataEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setCmdDataEnabled(enabled)
-        }
-    }
-
-    fun setAllowUnlockByVoice(allowed: Boolean) {
-        viewModelScope.launch {
-            prefsRepo.setAllowUnlockByVoice(allowed)
         }
     }
 
@@ -520,9 +497,7 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val prefs = current.preferences
-        val unlockEligible = prefs.cmdUnlockEnabled && prefs.allowUnlockByVoice
-        val dataEligible = prefs.cmdDataEnabled
-        if (!unlockEligible && !dataEligible) {
+        if (!prefs.cmdDataEnabled) {
             _snackbarMessages.tryEmit(appContext.getString(R.string.msg_voice_no_commands_enabled))
             return
         }
@@ -533,116 +508,6 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
 
     fun stopVoiceSessionNow() {
         VoiceSessionService.stopSessionManual(appContext)
-    }
-
-    // ---- Feature 2: Unlock Macro Editor ----
-
-    fun saveUnlockScreenshot(uri: Uri) {
-        viewModelScope.launch {
-            val savedPath = withContext(Dispatchers.IO) {
-                runCatching {
-                    val destFile = File(appContext.filesDir, "unlock_macro_screenshot.jpg")
-                    appContext.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(destFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    } ?: return@runCatching null
-                    destFile.absolutePath
-                }.getOrNull()
-            }
-            if (savedPath != null) {
-                prefsRepo.setUnlockScreenshotPath(savedPath)
-            }
-        }
-    }
-
-    fun addUnlockMarker(xFraction: Float, yFraction: Float) {
-        viewModelScope.launch {
-            val current = uiState.value.preferences.unlockMarkers
-            if (current.size >= UserPreferencesRepository.MAX_UNLOCK_MARKERS) return@launch
-            val updated = current + TapMarker(
-                id = UUID.randomUUID().toString(),
-                xFraction = xFraction.coerceIn(0.02f, 0.98f),
-                yFraction = yFraction.coerceIn(0.02f, 0.98f),
-            )
-            prefsRepo.setUnlockMarkers(updated)
-        }
-    }
-
-    fun updateUnlockMarkerPosition(id: String, xFraction: Float, yFraction: Float) {
-        viewModelScope.launch {
-            val updated = uiState.value.preferences.unlockMarkers.map { marker ->
-                if (marker.id == id) {
-                    marker.copy(
-                        xFraction = xFraction.coerceIn(0.02f, 0.98f),
-                        yFraction = yFraction.coerceIn(0.02f, 0.98f),
-                    )
-                } else {
-                    marker
-                }
-            }
-            prefsRepo.setUnlockMarkers(updated)
-        }
-    }
-
-    fun deleteUnlockMarker(id: String) {
-        viewModelScope.launch {
-            val updated = uiState.value.preferences.unlockMarkers.filterNot { it.id == id }
-            prefsRepo.setUnlockMarkers(updated)
-        }
-    }
-
-    fun moveUnlockMarker(fromIndex: Int, toIndex: Int) {
-        viewModelScope.launch {
-            val current = uiState.value.preferences.unlockMarkers.toMutableList()
-            if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) {
-                return@launch
-            }
-            val item = current.removeAt(fromIndex)
-            current.add(toIndex, item)
-            prefsRepo.setUnlockMarkers(current)
-        }
-    }
-
-    fun clearUnlockMarkers() {
-        viewModelScope.launch {
-            prefsRepo.setUnlockMarkers(emptyList())
-        }
-    }
-
-    fun setUnlockTapDelayMs(delayMs: Int) {
-        viewModelScope.launch {
-            prefsRepo.setUnlockTapDelayMs(delayMs)
-        }
-    }
-
-    fun setUnlockWakeAndSwipeFirst(enabled: Boolean) {
-        viewModelScope.launch {
-            prefsRepo.setUnlockWakeAndSwipeFirst(enabled)
-        }
-    }
-
-    fun testUnlockMacro() {
-        val prefs = uiState.value.preferences
-        if (prefs.unlockMarkers.isEmpty()) {
-            _snackbarMessages.tryEmit(appContext.getString(R.string.msg_macro_no_markers))
-            return
-        }
-        val started = UnlockMacroAccessibilityService.runUnlockMacro(
-            markers = prefs.unlockMarkers,
-            tapDelayMs = prefs.unlockTapDelayMs,
-            wakeAndSwipeFirst = prefs.unlockWakeAndSwipeFirst,
-            onComplete = { success ->
-                if (success) {
-                    _snackbarMessages.tryEmit(appContext.getString(R.string.msg_macro_done))
-                }
-            },
-        )
-        if (!started) {
-            _snackbarMessages.tryEmit(appContext.getString(R.string.msg_accessibility_required))
-        } else {
-            _snackbarMessages.tryEmit(appContext.getString(R.string.msg_macro_running))
-        }
     }
 
     // ---- Secondary WAV Record Tab & Mic Test ----
@@ -884,7 +749,6 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
     fun refreshSystemStatus() {
         _permissionStatus.value = checkCurrentPermissions()
         _batteryUnrestricted.value = checkBatteryUnrestricted()
-        _accessibilityEnabled.value = checkAccessibilityEnabled()
         val p = uiState.value.preferences
         _healthSnapshot.value = DeviceHealthMonitor.snapshot(
             context = appContext,
@@ -989,10 +853,6 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         return pm.isIgnoringBatteryOptimizations(appContext.packageName)
     }
 
-    private fun checkAccessibilityEnabled(): Boolean {
-        return UnlockMacroAccessibilityService.isAccessibilityEnabled(appContext)
-    }
-
     override fun onCleared() {
         playerManager.release()
         micTestManager.release()
@@ -1019,7 +879,6 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
     private data class VoiceSlice(
         val voiceSession: VoiceSessionState,
         val voskModels: VoskModelsState,
-        val isAccessibilityEnabled: Boolean,
     )
 
     private data class GameSlice(

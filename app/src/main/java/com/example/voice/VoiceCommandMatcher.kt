@@ -4,31 +4,14 @@ import org.json.JSONObject
 import java.util.Locale
 
 enum class VoiceCommand {
-    UNLOCK_SCREEN,
     OPEN_DATA,
 }
 
 /**
- * Parses Vosk JSON output and matches the two supported Connect Session commands
- * in English, Hinglish, and Hindi (Devanagari).
+ * Parses Vosk JSON output and matches the supported offline Connect Session voice command
+ * ("open data" / "data on karo" / "ओपन डेटा") in English, Hinglish, and Hindi (Devanagari).
  */
 object VoiceCommandMatcher {
-
-    private val unlockExactPhrases = listOf(
-        "open lock screen",
-        "lock screen kholo",
-        "lock screen open",
-        "unlock screen",
-        "unlock phone",
-        "open lock",
-        "screen kholo",
-        "ओपन लॉक स्क्रीन",
-        "लॉक स्क्रीन खोलो",
-        "लॉक स्क्रीन ओपन",
-        "लॉक स्क्रीन",
-        "स्क्रीन खोलो",
-        "अनलॉक स्क्रीन",
-    )
 
     private val dataExactPhrases = listOf(
         "open data",
@@ -60,38 +43,15 @@ object VoiceCommandMatcher {
 
     fun matchCommand(
         rawTranscript: String,
-        allowUnlockCommand: Boolean,
         allowDataCommand: Boolean,
     ): VoiceCommand? {
         val normalized = normalize(rawTranscript)
         if (normalized.isBlank()) return null
 
-        if (allowUnlockCommand && matchesUnlock(normalized)) {
-            return VoiceCommand.UNLOCK_SCREEN
-        }
         if (allowDataCommand && matchesData(normalized)) {
             return VoiceCommand.OPEN_DATA
         }
         return null
-    }
-
-    private fun matchesUnlock(text: String): Boolean {
-        if (unlockExactPhrases.any { text.contains(it) }) return true
-
-        val hasLockWord = text.contains("lock") ||
-            text.contains("unlock") ||
-            text.contains("लॉक") ||
-            text.contains("अनलॉक")
-        val hasOpenOrScreen = text.contains("open") ||
-            text.contains("screen") ||
-            text.contains("kholo") ||
-            text.contains("khol") ||
-            text.contains("ओपन") ||
-            text.contains("स्क्रीन") ||
-            text.contains("खोलो") ||
-            text.contains("खोल")
-
-        return hasLockWord && hasOpenOrScreen
     }
 
     private fun matchesData(text: String): Boolean {

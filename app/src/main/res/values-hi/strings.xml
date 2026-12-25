@@ -29,17 +29,12 @@
     <string name="voice_prompt_channel_desc">बैकग्राउंड माइक ब्लॉक होने पर सुनना शुरू करने का नोटिफिकेशन।</string>
     <string name="voice_notif_title_listening">कमांड सुन रहा है · %1$s शेष</string>
     <string name="voice_notif_title_connecting">ईयरबड्स वॉइस सेशन शुरू हो रहा है…</string>
-    <string name="voice_notif_body_listening">बोलें “ओपन लॉक स्क्रीन” या “ओपन डेटा” (ऑफ़लाइन)</string>
+    <string name="voice_notif_body_listening">बोलें “ओपन डेटा” (ऑफ़लाइन)</string>
     <string name="voice_notif_body_heard">सुना गया: %1$s</string>
     <string name="voice_notif_action_stop">सुनना बंद करें</string>
     <string name="voice_notif_bg_blocked_title">ईयरबड्स कनेक्टेड · सुनने के लिए टैप करें</string>
     <string name="voice_notif_bg_blocked_body">Android ने बैकग्राउंड माइक शुरू करने से रोका। छोटा वॉइस सेशन शुरू करने के लिए टैप करें।</string>
     <string name="voice_notif_action_start_listening">सुनना शुरू करें</string>
-
-    <!-- Accessibility Service -->
-    <string name="accessibility_service_label">BT Mic अनलॉक और डेटा मैक्रो</string>
-    <string name="accessibility_service_summary">वॉइस कमांड पर आपका सेव किया गया अनलॉक मैक्रो चलाता है और मोबाइल डेटा चालू करता है।</string>
-    <string name="accessibility_service_description">केवल तभी उपयोग होता है जब आप अनलॉक मैक्रो चलाते हैं या छोटे ईयरबड्स कनेक्ट सेशन में “ओपन डेटा” बोलते हैं। सेव किए गए टैप बिंदु चलाता है और इंटरनेट पैनल में मोबाइल डेटा स्विच टैप करता है।</string>
 
     <!-- Status & Service Messages -->
     <string name="sco_status_connecting">SCO कनेक्ट हो रहा है…</string>
@@ -53,10 +48,6 @@
     <string name="msg_voice_no_models">पहले ऑफ़लाइन English/Hindi Vosk मॉडल डाउनलोड करें।</string>
     <string name="msg_voice_no_commands_enabled">पहले कम से कम एक वॉइस कमांड चालू करें।</string>
     <string name="msg_voice_bg_blocked">Android ने बैकग्राउंड माइक रोका। सुनने के लिए नोटिफिकेशन पर टैप करें।</string>
-    <string name="msg_accessibility_required">पहले Accessibility Settings में “BT Mic अनलॉक और डेटा मैक्रो” चालू करें।</string>
-    <string name="msg_macro_no_markers">पहले अपने स्क्रीनशॉट पर कम से कम एक टैप मार्कर रखें।</string>
-    <string name="msg_macro_running">अनलॉक मैक्रो चल रहा है…</string>
-    <string name="msg_macro_done">अनलॉक मैक्रो पूरा हुआ।</string>
     <string name="msg_data_panel_opened">मोबाइल डेटा के लिए इंटरनेट पैनल खोला गया।</string>
     <string name="share_chooser_title">BT रिकॉर्डिंग शेयर करें</string>
     <string name="qs_subtitle_bt">ब्लूटूथ माइक सक्रिय</string>

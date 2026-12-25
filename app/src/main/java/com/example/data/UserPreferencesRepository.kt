@@ -27,12 +27,6 @@ enum class AppLanguage(val storageKey: String) {
     }
 }
 
-data class TapMarker(
-    val id: String,
-    val xFraction: Float,
-    val yFraction: Float,
-)
-
 data class UserPreferences(
     val masterMicEnabled: Boolean = false,
     val resumeMicOnReconnect: Boolean = false,
@@ -46,15 +40,7 @@ data class UserPreferences(
     // Feature 1: Connect Session Voice Commands (offline Vosk, default OFF)
     val voiceCommandsEnabled: Boolean = false,
     val voiceSessionDurationSec: Int = 60,
-    val cmdUnlockEnabled: Boolean = true,
     val cmdDataEnabled: Boolean = true,
-    val allowUnlockByVoice: Boolean = false,
-
-    // Feature 2: Unlock Macro Editor
-    val unlockScreenshotPath: String? = null,
-    val unlockMarkers: List<TapMarker> = emptyList(),
-    val unlockTapDelayMs: Int = 300,
-    val unlockWakeAndSwipeFirst: Boolean = true,
 
     // Game Recorder Settings & Per-Game Presets
     val gameResolutionName: String = "FHD_1080P",
@@ -90,14 +76,7 @@ class UserPreferencesRepository(private val context: Context) {
 
         val VOICE_COMMANDS_ENABLED = booleanPreferencesKey("voice_commands_enabled")
         val VOICE_SESSION_DURATION_SEC = intPreferencesKey("voice_session_duration_sec")
-        val CMD_UNLOCK_ENABLED = booleanPreferencesKey("cmd_unlock_enabled")
         val CMD_DATA_ENABLED = booleanPreferencesKey("cmd_data_enabled")
-        val ALLOW_UNLOCK_BY_VOICE = booleanPreferencesKey("allow_unlock_by_voice")
-
-        val UNLOCK_SCREENSHOT_PATH = stringPreferencesKey("unlock_screenshot_path")
-        val UNLOCK_MARKERS = stringPreferencesKey("unlock_markers_v1")
-        val UNLOCK_TAP_DELAY_MS = intPreferencesKey("unlock_tap_delay_ms")
-        val UNLOCK_WAKE_AND_SWIPE = booleanPreferencesKey("unlock_wake_and_swipe")
 
         val GAME_RES = stringPreferencesKey("game_resolution")
         val GAME_FPS = intPreferencesKey("game_fps")
@@ -128,7 +107,6 @@ class UserPreferencesRepository(private val context: Context) {
                 30, 60, 120 -> duration
                 else -> 60
             }
-            val safeDelay = (prefs[Keys.UNLOCK_TAP_DELAY_MS] ?: 300).coerceIn(100, 1500)
             val safeFps = when (prefs[Keys.GAME_FPS] ?: 60) {
                 30, 60, 90, 120 -> prefs[Keys.GAME_FPS] ?: 60
                 else -> 60
@@ -145,13 +123,7 @@ class UserPreferencesRepository(private val context: Context) {
                 onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
                 voiceCommandsEnabled = prefs[Keys.VOICE_COMMANDS_ENABLED] ?: false,
                 voiceSessionDurationSec = safeDuration,
-                cmdUnlockEnabled = prefs[Keys.CMD_UNLOCK_ENABLED] ?: true,
                 cmdDataEnabled = prefs[Keys.CMD_DATA_ENABLED] ?: true,
-                allowUnlockByVoice = prefs[Keys.ALLOW_UNLOCK_BY_VOICE] ?: false,
-                unlockScreenshotPath = prefs[Keys.UNLOCK_SCREENSHOT_PATH]?.takeIf { it.isNotBlank() },
-                unlockMarkers = decodeMarkers(prefs[Keys.UNLOCK_MARKERS]),
-                unlockTapDelayMs = safeDelay,
-                unlockWakeAndSwipeFirst = prefs[Keys.UNLOCK_WAKE_AND_SWIPE] ?: true,
                 gameResolutionName = prefs[Keys.GAME_RES] ?: "FHD_1080P",
                 gameFps = safeFps,
                 gameCodecName = prefs[Keys.GAME_CODEC] ?: "H264",
@@ -221,44 +193,8 @@ class UserPreferencesRepository(private val context: Context) {
         context.btMicDataStore.edit { it[Keys.VOICE_SESSION_DURATION_SEC] = valid }
     }
 
-    suspend fun setCmdUnlockEnabled(enabled: Boolean) {
-        context.btMicDataStore.edit { it[Keys.CMD_UNLOCK_ENABLED] = enabled }
-    }
-
     suspend fun setCmdDataEnabled(enabled: Boolean) {
         context.btMicDataStore.edit { it[Keys.CMD_DATA_ENABLED] = enabled }
-    }
-
-    suspend fun setAllowUnlockByVoice(allowed: Boolean) {
-        context.btMicDataStore.edit { it[Keys.ALLOW_UNLOCK_BY_VOICE] = allowed }
-    }
-
-    suspend fun setUnlockScreenshotPath(path: String?) {
-        context.btMicDataStore.edit { prefs ->
-            if (path.isNullOrBlank()) {
-                prefs.remove(Keys.UNLOCK_SCREENSHOT_PATH)
-            } else {
-                prefs[Keys.UNLOCK_SCREENSHOT_PATH] = path
-            }
-        }
-    }
-
-    suspend fun setUnlockMarkers(markers: List<TapMarker>) {
-        val clamped = markers.take(MAX_UNLOCK_MARKERS).map { m ->
-            m.copy(
-                xFraction = m.xFraction.coerceIn(0f, 1f),
-                yFraction = m.yFraction.coerceIn(0f, 1f),
-            )
-        }
-        context.btMicDataStore.edit { it[Keys.UNLOCK_MARKERS] = encodeMarkers(clamped) }
-    }
-
-    suspend fun setUnlockTapDelayMs(delayMs: Int) {
-        context.btMicDataStore.edit { it[Keys.UNLOCK_TAP_DELAY_MS] = delayMs.coerceIn(100, 1500) }
-    }
-
-    suspend fun setUnlockWakeAndSwipeFirst(enabled: Boolean) {
-        context.btMicDataStore.edit { it[Keys.UNLOCK_WAKE_AND_SWIPE] = enabled }
     }
 
     suspend fun saveGameConfig(config: com.example.game.GameRecordConfig) {
@@ -287,35 +223,6 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     companion object {
-        const val MAX_UNLOCK_MARKERS = 6
-        const val DEFAULT_RECOMMENDED_MARKERS = 4
-
-        private fun encodeMarkers(markers: List<TapMarker>): String {
-            return markers.joinToString(separator = ";") { marker ->
-                val cleanId = marker.id.replace("|", "").replace(";", "")
-                String.format(
-                    Locale.US,
-                    "%s|%.5f|%.5f",
-                    cleanId,
-                    marker.xFraction.coerceIn(0f, 1f),
-                    marker.yFraction.coerceIn(0f, 1f),
-                )
-            }
-        }
-
-        private fun decodeMarkers(raw: String?): List<TapMarker> {
-            if (raw.isNullOrBlank()) return emptyList()
-            return raw.split(";")
-                .mapNotNull { token ->
-                    val parts = token.split("|")
-                    if (parts.size != 3) return@mapNotNull null
-                    val id = parts[0].ifBlank { return@mapNotNull null }
-                    val x = parts[1].toFloatOrNull()?.coerceIn(0f, 1f) ?: return@mapNotNull null
-                    val y = parts[2].toFloatOrNull()?.coerceIn(0f, 1f) ?: return@mapNotNull null
-                    TapMarker(id = id, xFraction = x, yFraction = y)
-                }
-                .take(MAX_UNLOCK_MARKERS)
-        }
 
         private fun encodeGamePresets(presets: List<com.example.game.GamePreset>): String {
             return presets.joinToString(separator = ";") { p ->

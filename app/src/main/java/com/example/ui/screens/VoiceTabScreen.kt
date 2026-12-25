@@ -33,13 +33,10 @@ import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
@@ -50,9 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -74,11 +69,7 @@ import com.example.service.VoiceSessionPhase
 import com.example.service.VoiceSessionService
 import com.example.ui.MainUiState
 import com.example.ui.components.GentleWaveformView
-import com.example.ui.components.IosAlertDialog
 import com.example.ui.components.IosFrostedTopBar
-import com.example.ui.components.IosGroupedNavigationRow
-import com.example.ui.components.IosGroupedToggleRow
-import com.example.ui.components.IosHairlineDivider
 import com.example.ui.components.IosInsetGroupedCard
 import com.example.ui.components.IosSectionHeader
 import com.example.ui.components.IosSettingsIconBadge
@@ -94,12 +85,9 @@ fun VoiceTabScreen(
     onToggleVoiceCommands: (Boolean) -> Unit,
     onDownloadModels: () -> Unit,
     onSelectDurationSec: (Int) -> Unit,
-    onToggleCmdUnlock: (Boolean) -> Unit,
     onToggleCmdData: (Boolean) -> Unit,
-    onSetAllowUnlockByVoice: (Boolean) -> Unit,
     onStartSessionNow: () -> Unit,
     onStopSessionNow: () -> Unit,
-    onOpenUnlockMacroEditor: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ios = LocalIosColors.current
@@ -108,8 +96,6 @@ fun VoiceTabScreen(
     val collapsedFraction by remember {
         derivedStateOf { (scrollState.value / collapseThresholdPx).coerceIn(0f, 1f) }
     }
-
-    var showUnlockSecurityDialog by remember { mutableStateOf(false) }
 
     val prefs = uiState.preferences
     val voiceState = uiState.voiceSessionState
@@ -350,18 +336,6 @@ fun VoiceTabScreen(
                     IosSectionHeader(title = strings.voiceSectionCommands)
                     IosInsetGroupedCard(cornerRadius = 22.dp) {
                         VoiceCommandCheckboxRow(
-                            icon = Icons.Rounded.LockOpen,
-                            iconTint = ios.orange,
-                            title = strings.voiceCmdUnlockTitle,
-                            phrases = strings.voiceCmdUnlockPhrases,
-                            checked = prefs.cmdUnlockEnabled,
-                            ranInSession = voiceState.executedUnlock,
-                            ranLabel = strings.voiceCmdRanBadge,
-                            onCheckedChange = onToggleCmdUnlock,
-                            testTagName = "voice_cmd_unlock_checkbox",
-                        )
-                        IosHairlineDivider()
-                        VoiceCommandCheckboxRow(
                             icon = Icons.Rounded.CellTower,
                             iconTint = ios.green,
                             title = strings.voiceCmdDataTitle,
@@ -371,43 +345,6 @@ fun VoiceTabScreen(
                             ranLabel = strings.voiceCmdRanBadge,
                             onCheckedChange = onToggleCmdData,
                             testTagName = "voice_cmd_data_checkbox",
-                        )
-                    }
-                }
-
-                // Unlock Macro & Security Section
-                Column {
-                    IosSectionHeader(title = strings.voiceSectionUnlock)
-                    IosInsetGroupedCard(cornerRadius = 22.dp) {
-                        IosGroupedToggleRow(
-                            icon = Icons.Rounded.Shield,
-                            iconTint = if (prefs.allowUnlockByVoice) ios.orange else ios.labelSecondary,
-                            title = strings.voiceAllowUnlockTitle,
-                            subtitle = strings.voiceAllowUnlockSub,
-                            checked = prefs.allowUnlockByVoice,
-                            onCheckedChange = { wantEnable ->
-                                if (wantEnable) {
-                                    showUnlockSecurityDialog = true
-                                } else {
-                                    onSetAllowUnlockByVoice(false)
-                                }
-                            },
-                            switchTestTag = "voice_allow_unlock_switch",
-                        )
-                        IosHairlineDivider()
-                        IosGroupedNavigationRow(
-                            icon = Icons.Rounded.TouchApp,
-                            iconTint = ios.blue,
-                            title = strings.voiceUnlockMacroRowTitle,
-                            subtitle = strings.voiceUnlockMacroRowSub,
-                            valueText = if (uiState.isAccessibilityEnabled) {
-                                "${prefs.unlockMarkers.size}/6 · ${strings.macroA11yEnabledBadge}"
-                            } else {
-                                strings.macroA11yDisabledBadge
-                            },
-                            valueColor = if (uiState.isAccessibilityEnabled) ios.green else ios.orange,
-                            onClick = onOpenUnlockMacroEditor,
-                            modifier = Modifier.testTag("open_unlock_macro_editor_row"),
                         )
                     }
                     Text(
@@ -424,21 +361,6 @@ fun VoiceTabScreen(
             title = strings.titleVoice,
             collapsedFraction = collapsedFraction,
             modifier = Modifier.align(Alignment.TopCenter),
-        )
-    }
-
-    if (showUnlockSecurityDialog) {
-        IosAlertDialog(
-            title = strings.voiceUnlockSecurityTitle,
-            message = strings.voiceUnlockSecurityMessage,
-            confirmText = strings.voiceUnlockSecurityConfirm,
-            confirmColor = ios.orange,
-            dismissText = strings.recCancel,
-            onConfirm = {
-                showUnlockSecurityDialog = false
-                onSetAllowUnlockByVoice(true)
-            },
-            onDismiss = { showUnlockSecurityDialog = false },
         )
     }
 }

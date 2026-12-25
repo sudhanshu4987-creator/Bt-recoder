@@ -18,6 +18,7 @@ import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -65,7 +66,6 @@ data class VoiceSessionState(
     val totalSeconds: Int = 60,
     val lastHeardText: String = "",
     val lastTriggeredCommand: VoiceCommand? = null,
-    val executedUnlock: Boolean = false,
     val executedData: Boolean = false,
 ) {
     val isListeningOrConnecting: Boolean
@@ -194,9 +194,8 @@ class VoiceSessionService : Service() {
                 return@launch
             }
 
-            val unlockEligible = prefs.cmdUnlockEnabled && prefs.allowUnlockByVoice
             val dataEligible = prefs.cmdDataEnabled
-            if (!unlockEligible && !dataEligible) {
+            if (!dataEligible) {
                 _events.tryEmit(VoiceSessionEvent.Message(R.string.msg_voice_no_commands_enabled))
                 stopSession(VoiceSessionPhase.DONE_UNTIL_RECONNECT, forceReleaseSco = false)
                 return@launch
@@ -217,7 +216,6 @@ class VoiceSessionService : Service() {
                 totalSeconds = totalSec,
                 lastHeardText = "",
                 lastTriggeredCommand = null,
-                executedUnlock = false,
                 executedData = false,
             )
 
@@ -357,9 +355,7 @@ class VoiceSessionService : Service() {
             audioRecord.startRecording()
             val buffer = ShortArray(2048)
 
-            var unlockDone = false
             var dataDone = false
-            val needUnlock = prefs.cmdUnlockEnabled && prefs.allowUnlockByVoice
             val needData = prefs.cmdDataEnabled
 
             while (isCapturing.get()) {
@@ -400,25 +396,10 @@ class VoiceSessionService : Service() {
                 for (text in transcripts) {
                     val matched = VoiceCommandMatcher.matchCommand(
                         rawTranscript = text,
-                        allowUnlockCommand = needUnlock && !unlockDone,
                         allowDataCommand = needData && !dataDone,
                     )
                     if (matched != null) {
                         when (matched) {
-                            VoiceCommand.UNLOCK_SCREEN -> {
-                                unlockDone = true
-                                playConfirmationTone()
-                                _state.value = _state.value.copy(
-                                    lastHeardText = text,
-                                    lastTriggeredCommand = VoiceCommand.UNLOCK_SCREEN,
-                                    executedUnlock = true,
-                                )
-                                triggerUnlockMacro(prefs)
-                                // Reset recognizers so old phrase doesn't echo
-                                enRecognizer?.reset()
-                                hiRecognizer?.reset()
-                            }
-
                             VoiceCommand.OPEN_DATA -> {
                                 dataDone = true
                                 playConfirmationTone()
@@ -427,14 +408,13 @@ class VoiceSessionService : Service() {
                                     lastTriggeredCommand = VoiceCommand.OPEN_DATA,
                                     executedData = true,
                                 )
-                                triggerMobileDataToggle()
+                                triggerMobileDataPanel()
                                 enRecognizer?.reset()
                                 hiRecognizer?.reset()
                             }
                         }
 
-                        val allNeededDone = (!needUnlock || unlockDone) && (!needData || dataDone)
-                        if (allNeededDone) {
+                        if (!needData || dataDone) {
                             Log.i(TAG, "All enabled commands executed once -> ending voice session")
                             isCapturing.set(false)
                             serviceScope.launch {
@@ -465,26 +445,25 @@ class VoiceSessionService : Service() {
         }
     }
 
-    private fun triggerUnlockMacro(prefs: UserPreferences) {
-        if (!prefs.allowUnlockByVoice) return
-        if (prefs.unlockMarkers.isEmpty()) {
-            _events.tryEmit(VoiceSessionEvent.Message(R.string.msg_macro_no_markers))
-            return
-        }
-        val started = UnlockMacroAccessibilityService.runUnlockMacro(
-            markers = prefs.unlockMarkers,
-            tapDelayMs = prefs.unlockTapDelayMs,
-            wakeAndSwipeFirst = prefs.unlockWakeAndSwipeFirst,
-        )
-        if (!started) {
-            _events.tryEmit(VoiceSessionEvent.Message(R.string.msg_accessibility_required))
+    private fun triggerMobileDataPanel() {
+        val opened = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val panelIntent = Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                applicationContext.startActivity(panelIntent)
+            }.isSuccess
         } else {
-            _events.tryEmit(VoiceSessionEvent.Message(R.string.msg_macro_running))
+            false
         }
-    }
-
-    private fun triggerMobileDataToggle() {
-        UnlockMacroAccessibilityService.openAndEnableMobileData(applicationContext)
+        if (!opened) {
+            runCatching {
+                val fallbackIntent = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                applicationContext.startActivity(fallbackIntent)
+            }
+        }
         _events.tryEmit(VoiceSessionEvent.Message(R.string.msg_data_panel_opened))
     }
 

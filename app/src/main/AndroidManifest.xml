@@ -35,9 +35,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Brief screen wake for Unlock Macro gesture playback -->
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-
     <!-- Optional start-on-boot and battery optimization exemption -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -128,20 +125,6 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="microphone" />
-
-        <!-- Accessibility Service for Unlock Macro gestures & Mobile Data panel toggle -->
-        <service
-            android:name=".service.UnlockMacroAccessibilityService"
-            android:exported="true"
-            android:label="@string/accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
 
         <!-- Quick Settings Tile for instant Bluetooth Mic ON/OFF toggle -->
         <service
