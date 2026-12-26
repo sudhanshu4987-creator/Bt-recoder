@@ -99,6 +99,8 @@ class GameRecordEngine(
     @Volatile
     private var gameVolume = 0.85f
     @Volatile
+    private var gameAudioMuted = false
+    @Volatile
     private var micVolume = 1.0f
     @Volatile
     private var micMuted = false
@@ -275,11 +277,16 @@ class GameRecordEngine(
 
     fun updateLiveControls(config: GameRecordConfig) {
         gameVolume = config.gameAudioVolume.coerceIn(0f, 1.5f)
+        gameAudioMuted = config.gameAudioMuted
         micVolume = config.micVolume.coerceIn(0f, 1.5f)
         micMuted = config.micMuted
         micGain = config.micGain.coerceIn(0.5f, 3.0f)
         noiseSuppressionEnabled = config.noiseSuppression
         pushToTalkEnabled = config.pushToTalkEnabled
+    }
+
+    fun setGameAudioMuted(muted: Boolean) {
+        gameAudioMuted = muted
     }
 
     fun setMicMuted(muted: Boolean) {
@@ -616,7 +623,7 @@ class GameRecordEngine(
 
                     val allowMic = !micMuted && (!pushToTalkEnabled || pttPressed)
                     val effectiveMicVol = if (allowMic) micVolume * micGain else 0f
-                    val effectiveGameVol = gameVolume
+                    val effectiveGameVol = if (gameAudioMuted) 0f else gameVolume
 
                     var micSumSq = 0.0
                     var gameSumSq = 0.0

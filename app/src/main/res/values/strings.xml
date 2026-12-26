@@ -82,4 +82,10 @@
     <string name="msg_game_renamed">Renamed to %1$s</string>
     <string name="msg_game_rename_failed">Could not rename this video.</string>
     <string name="share_video_chooser_title">Share Game Recording</string>
+    <string name="game_camera_perm_denied">Camera permission denied — facecam disabled.</string>
+    <string name="game_notif_title_armed">Floating Control Ready</string>
+    <string name="game_notif_body_armed">Tap the bubble to record · Consent ready for 1 session</string>
+    <string name="msg_game_screenshot_record_first">Start recording to capture a screenshot.</string>
+    <string name="msg_game_quality_locked">Stop recording to change video quality.</string>
+    <string name="msg_game_bt_mic_no_earbuds">No Bluetooth earbuds connected — using phone mic.</string>
 </resources>

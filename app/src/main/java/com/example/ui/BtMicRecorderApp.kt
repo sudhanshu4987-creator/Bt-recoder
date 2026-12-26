@@ -76,6 +76,7 @@ private enum class AppTab(val index: Int) {
 @Composable
 fun BtMicRecorderApp(
     openVoiceTabSignal: Int = 0,
+    openLibraryTabSignal: Int = 0,
     viewModel: RecorderViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -91,7 +92,7 @@ fun BtMicRecorderApp(
     var pendingEnableFacecam by remember { mutableStateOf(false) }
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
     var pendingOverlayFeature by rememberSaveable { mutableStateOf<String?>(null) }
-    var didAutoShowBubble by rememberSaveable { mutableStateOf(false) }
+    var pendingStartAfterPermissions by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(openVoiceTabSignal) {
@@ -100,16 +101,11 @@ fun BtMicRecorderApp(
         }
     }
 
-    LaunchedEffect(uiState.preferencesLoaded, uiState.preferences.onboardingCompleted) {
-        if (uiState.preferencesLoaded &&
-            uiState.preferences.onboardingCompleted &&
-            !didAutoShowBubble &&
-            uiState.preferences.gameFloatingBubble &&
-            Settings.canDrawOverlays(context) &&
-            !AppShutdownController.isClosedByUser(context)
-        ) {
-            didAutoShowBubble = true
-            GameRecordService.showFloatingBubble(context)
+    LaunchedEffect(openLibraryTabSignal) {
+        if (openLibraryTabSignal > 0) {
+            selectedTab = AppTab.LIBRARY
+            viewModel.refreshRecordings()
+            viewModel.refreshVideos()
         }
     }
 
@@ -146,12 +142,27 @@ fun BtMicRecorderApp(
         val coreDenied = results.entries.any { (perm, granted) ->
             !granted && perm != Manifest.permission.POST_NOTIFICATIONS
         }
-        if (coreDenied && permissionRequestCount >= 2) {
+        if (pendingStartAfterPermissions) {
+            pendingStartAfterPermissions = false
+            val hasMic = results[Manifest.permission.RECORD_AUDIO] == true ||
+                uiState.permissionStatus.hasRecordAudio
+            if (hasMic) {
+                if (!Settings.canDrawOverlays(context)) {
+                    pendingOverlayFeature = "start_floating"
+                    showOverlayPermissionDialog = true
+                } else {
+                    AppShutdownController.clearClosedFlag(context)
+                    viewModel.startOrStopGameRecording()
+                }
+            } else if (permissionRequestCount >= 2) {
+                showPermissionsSettingsDialog = true
+            }
+        } else if (coreDenied && permissionRequestCount >= 2) {
             showPermissionsSettingsDialog = true
         }
     }
 
-    // Refresh permissions, accessibility, battery status, devices, models, videos & recordings on resume
+    // Refresh permissions, battery status, devices, models, videos & recordings on resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -162,6 +173,10 @@ fun BtMicRecorderApp(
                 if (pending != null && Settings.canDrawOverlays(context)) {
                     pendingOverlayFeature = null
                     when (pending) {
+                        "start_floating" -> {
+                            AppShutdownController.clearClosedFlag(context)
+                            viewModel.startOrStopGameRecording()
+                        }
                         "bubble" -> {
                             AppShutdownController.clearClosedFlag(context)
                             viewModel.updateGameConfig { it.copy(floatingBubbleEnabled = true) }
@@ -322,9 +337,16 @@ fun BtMicRecorderApp(
                     uiState = uiState,
                     strings = strings,
                     onStartOrStopGameRecording = {
-                        if (!uiState.gameRecordState.isActive && !uiState.permissionStatus.hasRecordAudio) {
+                        if (uiState.gameRecordState.isActive) {
+                            viewModel.startOrStopGameRecording()
+                        } else if (!uiState.permissionStatus.hasCoreRecordingPermissions) {
+                            pendingStartAfterPermissions = true
                             permissionLauncher.launch(viewModel.requiredRuntimePermissions())
+                        } else if (!Settings.canDrawOverlays(context)) {
+                            pendingOverlayFeature = "start_floating"
+                            showOverlayPermissionDialog = true
                         } else {
+                            AppShutdownController.clearClosedFlag(context)
                             viewModel.startOrStopGameRecording()
                         }
                     },

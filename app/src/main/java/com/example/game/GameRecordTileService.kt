@@ -26,6 +26,8 @@ class GameRecordTileService : TileService() {
         } else {
             val startIntent = android.content.Intent(this, GameRecordActivity::class.java).apply {
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(GameRecordActivity.EXTRA_AUTO_START, false)
+                putExtra(GameRecordActivity.EXTRA_MINIMIZE_APP, false)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val pi = android.app.PendingIntent.getActivity(

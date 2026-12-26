@@ -1,5 +1,6 @@
 package com.example.game
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,18 +9,25 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
 import android.service.quicksettings.TileService
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.audio.BluetoothAudioHelper
+import com.example.data.UserPreferencesRepository
 import com.example.service.AppShutdownController
 import com.example.service.RecorderService
 import com.example.service.SystemMicService
@@ -46,29 +54,44 @@ sealed interface GameRecordEvent {
 
 /**
  * Foreground Service (foregroundServiceType="mediaProjection|microphone") orchestrating:
- * - GameRecordEngine (video + dual audio mix)
- * - FloatingControlOverlay (draggable bubble, edge snap, idle fade)
- * - FacecamOverlay (optional circular front-camera bubble)
+ * - Single-use armed MediaProjection consent (arm on START -> user taps Record on bubble)
+ * - GameRecordEngine (video + dual audio mix, live game sound & mic mute)
+ * - FloatingControlOverlay (full expandable menu, red dot + timer, 40% idle fade, edge snap, drag-to-close ✕)
+ * - FacecamOverlay (optional circular front-camera bubble toggleable anytime)
  * - BluetoothAudioHelper (seamless mid-recording BT disconnect -> phone mic -> reconnect swap)
- * - DeviceHealthMonitor watchdog (low storage warning + auto-save, low battery, overheat warning)
+ * - DeviceHealthMonitor watchdog (low storage auto-save)
  */
 class GameRecordService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var notificationManager: NotificationManager
     private lateinit var mediaRepository: GameMediaRepository
+    private lateinit var prefsRepository: UserPreferencesRepository
     private lateinit var bluetoothHelper: BluetoothAudioHelper
     private lateinit var engine: GameRecordEngine
     private var floatingOverlay: FloatingControlOverlay? = null
     private var facecamOverlay: FacecamOverlay? = null
 
+    private var armedProjection: MediaProjection? = null
+    private var armedPresetLabel: String? = null
     private var watchdogJob: Job? = null
     private var lastNotifUpdateSec = -1L
+
+    private val armedProjectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            Log.i(TAG, "Armed MediaProjection revoked/stopped externally")
+            armedProjection = null
+            _state.value = _state.value.copy(hasProjectionConsent = false)
+            pushOverlayState()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         mediaRepository = GameMediaRepository(applicationContext)
+        prefsRepository = UserPreferencesRepository(applicationContext)
         bluetoothHelper = BluetoothAudioHelper(applicationContext)
         createNotificationChannel()
 
@@ -86,7 +109,7 @@ class GameRecordService : Service() {
                     gameAudioCaptured = gameCaptured,
                 )
                 _state.value = updated
-                floatingOverlay?.updateState(updated, SystemMicService.state.value.isMasterEnabled)
+                floatingOverlay?.updateState(updated, _config.value, SystemMicService.state.value.isMasterEnabled)
                 val sec = elapsedMs / 1000L
                 if (sec != lastNotifUpdateSec) {
                     lastNotifUpdateSec = sec
@@ -95,29 +118,28 @@ class GameRecordService : Service() {
             },
             onError = { resId ->
                 emitMessage(resId)
+                showToast(resId)
             },
         )
 
         floatingOverlay = FloatingControlOverlay(
             context = applicationContext,
-            onStartOrStop = {
-                if (_state.value.isActive) {
-                    stopRecordingAndSave(autoSavedStorage = false)
-                } else {
-                    AppShutdownController.clearClosedFlag(applicationContext)
-                    GameRecordActivity.launch(applicationContext)
-                }
-            },
+            onStartOrStop = { handleBubbleRecordOrStop() },
             onTogglePause = { togglePauseResume() },
-            onToggleMic = { toggleMicFromBubbleOrControl() },
+            onToggleBtMic = { toggleBtMicFromBubble() },
+            onToggleGameSound = { toggleGameSoundMute() },
             onScreenshot = { takeScreenshot() },
+            onToggleFacecam = { toggleFacecamFromBubble() },
+            onSelectResolution = { res -> updateResolutionFromBubble(res) },
+            onSelectFps = { fps -> updateFpsFromBubble(fps) },
+            onOpenRecordings = { openRecordingsLibrary() },
             onCloseAll = { performFullShutdown(fromOtherService = false) },
         )
         facecamOverlay = FacecamOverlay(applicationContext)
 
         serviceScope.launch {
-            SystemMicService.state.collect { sysState ->
-                floatingOverlay?.updateState(_state.value, sysState.isMasterEnabled)
+            SystemMicService.state.collect {
+                pushOverlayState()
             }
         }
 
@@ -130,42 +152,52 @@ class GameRecordService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: return START_NOT_STICKY
         when (action) {
-            ACTION_START -> {
+            ACTION_ARM -> {
+                AppShutdownController.clearClosedFlag(applicationContext)
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, -999)
-                val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(EXTRA_RESULT_DATA)
-                }
+                val resultData = extractResultIntent(intent)
                 val presetLabel = intent.getStringExtra(EXTRA_PRESET_LABEL)
                 if (resultData != null) {
-                    startSession(resultCode, resultData, presetLabel)
+                    armProjectionForLater(resultCode, resultData, presetLabel)
                 } else {
                     stopSelf()
                 }
             }
 
-            ACTION_STOP -> stopRecordingAndSave(autoSavedStorage = false)
+            ACTION_START -> {
+                AppShutdownController.clearClosedFlag(applicationContext)
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, -999)
+                val resultData = extractResultIntent(intent)
+                val presetLabel = intent.getStringExtra(EXTRA_PRESET_LABEL)
+                if (resultData != null) {
+                    startSessionFromFreshConsent(resultCode, resultData, presetLabel)
+                } else {
+                    stopSelf()
+                }
+            }
+
+            ACTION_STOP -> stopRecordingAndSave(autoSavedStorage = false, keepBubbleVisible = false)
             ACTION_PAUSE_RESUME -> togglePauseResume()
             ACTION_TOGGLE_MIC -> toggleMicMute()
+            ACTION_TOGGLE_GAME_SOUND -> toggleGameSoundMute()
             ACTION_SCREENSHOT -> takeScreenshot()
+            ACTION_FACECAM_PERM_GRANTED -> enableFacecamNow()
             ACTION_UPDATE_CONFIG -> {
                 engine.updateLiveControls(_config.value)
-                syncOverlaysVisibility()
+                syncOverlaysVisibility(forceBubble = _state.value.bubbleVisible)
             }
 
             ACTION_SHOW_BUBBLE_ONLY -> {
                 val shown = floatingOverlay?.show() == true
-                floatingOverlay?.updateState(_state.value, SystemMicService.state.value.isMasterEnabled)
                 _state.value = _state.value.copy(bubbleVisible = shown)
-                if (!_state.value.isActive && !shown) stopSelf()
+                pushOverlayState()
+                if (!_state.value.isActive && armedProjection == null && !shown) stopSelf()
             }
 
             ACTION_HIDE_BUBBLE_ONLY -> {
                 floatingOverlay?.hide()
                 _state.value = _state.value.copy(bubbleVisible = false)
-                if (!_state.value.isActive) stopSelf()
+                if (!_state.value.isActive && armedProjection == null) stopSelf()
             }
 
             AppShutdownController.ACTION_SHUTDOWN_ALL -> {
@@ -186,6 +218,7 @@ class GameRecordService : Service() {
 
     override fun onDestroy() {
         watchdogJob?.cancel()
+        releaseArmedProjection()
         floatingOverlay?.hide()
         facecamOverlay?.hide()
         if (_state.value.isActive) {
@@ -200,12 +233,22 @@ class GameRecordService : Service() {
         super.onDestroy()
     }
 
+    private fun extractResultIntent(intent: Intent): Intent? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+    }
+
     private fun setupBluetoothHotSwap() {
         bluetoothHelper.onActiveDeviceDisconnected = {
             if (_state.value.isActive) {
                 Log.i(TAG, "BT disconnected mid-recording -> hot-swapping to phone mic")
                 engine.switchMicDevice(null)
                 emitMessage(R.string.msg_game_bt_switched_phone)
+                showToast(R.string.msg_game_bt_switched_phone)
             }
         }
 
@@ -217,18 +260,24 @@ class GameRecordService : Service() {
                     if (_state.value.isActive) {
                         engine.switchMicDevice(added)
                         emitMessage(R.string.msg_game_bt_switched_back)
+                        showToast(R.string.msg_game_bt_switched_back)
                     }
                 }
             }
         }
     }
 
-    private fun startSession(resultCode: Int, resultData: Intent, presetLabel: String?) {
-        val cfg = _config.value
+    /**
+     * Arms the single-use MediaProjection consent token inside a mediaProjection|microphone FGS
+     * (required on Android 14+) and displays the floating button WITHOUT starting recording yet.
+     */
+    private fun armProjectionForLater(resultCode: Int, resultData: Intent, presetLabel: String?) {
+        releaseArmedProjection()
         val notif = buildNotification(
-            title = getString(R.string.game_notif_title_starting),
-            body = cfg.qualityBadge,
+            title = getString(R.string.game_notif_title_armed),
+            body = getString(R.string.game_notif_body_armed),
             isPaused = false,
+            isArmedOnly = true,
         )
         promoteToForeground(notif)
 
@@ -239,11 +288,65 @@ class GameRecordService : Service() {
 
         if (projection == null) {
             emitMessage(R.string.msg_game_start_failed)
+            showToast(R.string.msg_game_start_failed)
             stopForegroundAndSelf()
             return
         }
 
-        _state.value = _state.value.copy(phase = GamePhase.PREPARING)
+        runCatching { projection.registerCallback(armedProjectionCallback, mainHandler) }
+        armedProjection = projection
+        armedPresetLabel = presetLabel
+
+        val bubbleShown = floatingOverlay?.show() == true
+        val camShown = if (_config.value.facecamEnabled) facecamOverlay?.show() == true else false
+
+        _state.value = _state.value.copy(
+            phase = GamePhase.IDLE,
+            elapsedMillis = 0L,
+            hasProjectionConsent = true,
+            gameAudioMuted = _config.value.gameAudioMuted,
+            micMuted = _config.value.micMuted,
+            bubbleVisible = bubbleShown,
+            facecamVisible = camShown,
+        )
+        pushOverlayState()
+        requestTileRefresh()
+    }
+
+    private fun startSessionFromFreshConsent(resultCode: Int, resultData: Intent, presetLabel: String?) {
+        releaseArmedProjection()
+        val cfg = _config.value
+        val notif = buildNotification(
+            title = getString(R.string.game_notif_title_starting),
+            body = cfg.qualityBadge,
+            isPaused = false,
+            isArmedOnly = false,
+        )
+        promoteToForeground(notif)
+
+        val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        val projection = runCatching {
+            projectionManager?.getMediaProjection(resultCode, resultData)
+        }.getOrNull()
+
+        if (projection == null) {
+            emitMessage(R.string.msg_game_start_failed)
+            showToast(R.string.msg_game_start_failed)
+            stopForegroundAndSelf()
+            return
+        }
+
+        beginRecordingWithProjection(projection, presetLabel)
+    }
+
+    private fun beginRecordingWithProjection(projection: MediaProjection, presetLabel: String?) {
+        val cfg = _config.value
+        runCatching { projection.unregisterCallback(armedProjectionCallback) }
+        _state.value = _state.value.copy(
+            phase = GamePhase.PREPARING,
+            hasProjectionConsent = false,
+        )
+
         val initialBt = bluetoothHelper.refreshDevices().firstOrNull()
         val result = engine.start(
             projection = projection,
@@ -253,8 +356,10 @@ class GameRecordService : Service() {
         )
 
         if (!result.success) {
+            runCatching { projection.stop() }
             emitMessage(R.string.msg_game_start_failed)
-            stopForegroundAndSelf()
+            showToast(R.string.msg_game_start_failed)
+            stopRecordingAndSave(autoSavedStorage = false, keepBubbleVisible = _state.value.bubbleVisible)
             return
         }
 
@@ -266,15 +371,44 @@ class GameRecordService : Service() {
             activeCodec = result.resolvedCodec,
             activeBitrateMbps = result.resolvedBitrateMbps,
             micMuted = cfg.micMuted,
+            gameAudioMuted = cfg.gameAudioMuted,
+            hasProjectionConsent = false,
             usingBluetoothMic = initialBt != null,
             activeMicName = initialBt?.name ?: "Phone Mic",
+            bubbleVisible = _state.value.bubbleVisible,
+            facecamVisible = _state.value.facecamVisible,
         )
         _state.value = updatedState
         lastNotifUpdateSec = 0L
-        syncOverlaysVisibility()
+        syncOverlaysVisibility(forceBubble = true)
         refreshNotification(updatedState)
         requestTileRefresh()
         startHealthWatchdog()
+    }
+
+    private fun handleBubbleRecordOrStop() {
+        if (_state.value.isActive) {
+            stopRecordingAndSave(autoSavedStorage = false, keepBubbleVisible = true)
+            return
+        }
+
+        val readyProjection = armedProjection
+        if (readyProjection != null) {
+            // Consume the single-use consent token immediately for this one recording
+            armedProjection = null
+            val preset = armedPresetLabel
+            armedPresetLabel = null
+            beginRecordingWithProjection(readyProjection, preset)
+        } else {
+            // Consent already consumed or never granted: ask again for the next recording
+            AppShutdownController.clearClosedFlag(applicationContext)
+            GameRecordActivity.launch(
+                context = applicationContext,
+                presetLabel = null,
+                autoStart = true,
+                minimizeApp = false,
+            )
+        }
     }
 
     private fun togglePauseResume() {
@@ -283,43 +417,151 @@ class GameRecordService : Service() {
             engine.pause()
             val paused = current.copy(phase = GamePhase.PAUSED)
             _state.value = paused
-            floatingOverlay?.updateState(paused)
+            pushOverlayState()
             refreshNotification(paused)
             requestTileRefresh()
         } else if (current.phase == GamePhase.PAUSED) {
             engine.resume()
             val resumed = current.copy(phase = GamePhase.RECORDING)
             _state.value = resumed
-            floatingOverlay?.updateState(resumed)
+            pushOverlayState()
             refreshNotification(resumed)
             requestTileRefresh()
         }
     }
 
-    private fun toggleMicFromBubbleOrControl() {
+    private fun toggleBtMicFromBubble() {
         if (_state.value.isActive) {
-            toggleMicMute()
+            val nextMuted = !_config.value.micMuted
+            updateConfigAndPersist(_config.value.copy(micMuted = nextMuted))
+            engine.setMicMuted(nextMuted)
+            _state.value = _state.value.copy(micMuted = nextMuted)
+            pushOverlayState()
         } else {
             AppShutdownController.clearClosedFlag(applicationContext)
+            val btDevices = bluetoothHelper.refreshDevices()
+            if (!SystemMicService.state.value.isMasterEnabled && btDevices.isEmpty()) {
+                emitMessage(R.string.msg_game_bt_mic_no_earbuds)
+                showToast(R.string.msg_game_bt_mic_no_earbuds)
+                return
+            }
             SystemMicService.toggle(applicationContext)
         }
     }
 
     private fun toggleMicMute() {
         val nextMuted = !_config.value.micMuted
-        _config.value = _config.value.copy(micMuted = nextMuted)
+        updateConfigAndPersist(_config.value.copy(micMuted = nextMuted))
         engine.setMicMuted(nextMuted)
-        val updated = _state.value.copy(micMuted = nextMuted)
-        _state.value = updated
-        floatingOverlay?.updateState(updated, SystemMicService.state.value.isMasterEnabled)
+        _state.value = _state.value.copy(micMuted = nextMuted)
+        pushOverlayState()
+    }
+
+    private fun toggleGameSoundMute() {
+        val nextMuted = !_config.value.gameAudioMuted
+        updateConfigAndPersist(_config.value.copy(gameAudioMuted = nextMuted))
+        engine.setGameAudioMuted(nextMuted)
+        _state.value = _state.value.copy(gameAudioMuted = nextMuted)
+        pushOverlayState()
     }
 
     private fun takeScreenshot() {
-        if (!_state.value.isActive) return
+        if (!_state.value.isActive) {
+            emitMessage(R.string.msg_game_screenshot_record_first)
+            showToast(R.string.msg_game_screenshot_record_first)
+            return
+        }
         engine.captureScreenshot { ok ->
-            emitMessage(
-                if (ok) R.string.msg_game_screenshot_saved else R.string.msg_game_screenshot_failed,
-            )
+            val resId = if (ok) R.string.msg_game_screenshot_saved else R.string.msg_game_screenshot_failed
+            emitMessage(resId)
+            showToast(resId)
+        }
+    }
+
+    private fun toggleFacecamFromBubble() {
+        val nextEnabled = !_config.value.facecamEnabled
+        if (!nextEnabled) {
+            updateConfigAndPersist(_config.value.copy(facecamEnabled = false))
+            facecamOverlay?.hide()
+            _state.value = _state.value.copy(facecamVisible = false)
+            pushOverlayState()
+            return
+        }
+
+        val hasCamera = ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasCamera) {
+            GameRecordActivity.launchForCameraPermission(applicationContext)
+            return
+        }
+        enableFacecamNow()
+    }
+
+    private fun enableFacecamNow() {
+        updateConfigAndPersist(_config.value.copy(facecamEnabled = true))
+        val shown = facecamOverlay?.show() == true
+        _state.value = _state.value.copy(facecamVisible = shown)
+        pushOverlayState()
+    }
+
+    private fun updateResolutionFromBubble(res: VideoResolution) {
+        if (_state.value.isActive) {
+            emitMessage(R.string.msg_game_quality_locked)
+            showToast(R.string.msg_game_quality_locked)
+            return
+        }
+        val current = _config.value
+        val nextBitrate = maxOf(current.bitrateMbps, res.defaultBitrateMbps).coerceIn(4, 100)
+        updateConfigAndPersist(
+            current.copy(
+                resolution = res,
+                bitrateMbps = nextBitrate,
+                activePresetId = null,
+            ),
+        )
+        pushOverlayState()
+    }
+
+    private fun updateFpsFromBubble(fps: Int) {
+        if (_state.value.isActive) {
+            emitMessage(R.string.msg_game_quality_locked)
+            showToast(R.string.msg_game_quality_locked)
+            return
+        }
+        updateConfigAndPersist(
+            _config.value.copy(
+                fps = fps,
+                activePresetId = null,
+            ),
+        )
+        pushOverlayState()
+    }
+
+    private fun openRecordingsLibrary() {
+        AppShutdownController.clearClosedFlag(applicationContext)
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_LIBRARY_TAB, true)
+        }
+        runCatching { startActivity(openIntent) }
+    }
+
+    private fun updateConfigAndPersist(newConfig: GameRecordConfig) {
+        _config.value = newConfig
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching { prefsRepository.saveGameConfig(newConfig) }
+        }
+    }
+
+    private fun releaseArmedProjection() {
+        val proj = armedProjection
+        armedProjection = null
+        armedPresetLabel = null
+        if (proj != null) {
+            runCatching { proj.unregisterCallback(armedProjectionCallback) }
+            runCatching { proj.stop() }
         }
     }
 
@@ -335,20 +577,25 @@ class GameRecordService : Service() {
             if (savedName != null) {
                 _events.tryEmit(GameRecordEvent.VideoSaved(savedName, false))
                 emitMessage(R.string.msg_game_saved, savedName)
+                showToastText(getString(R.string.msg_game_saved, savedName))
             }
         }
 
-        // 2. Remove floating bubble and facecam overlay immediately
+        // 2. Release any unused single-use MediaProjection consent token
+        releaseArmedProjection()
+
+        // 3. Remove floating bubble and facecam overlay immediately
         floatingOverlay?.hide()
         facecamOverlay?.hide()
         _state.value = GameRecordState(
             phase = GamePhase.IDLE,
             lastFileName = savedName ?: _state.value.lastFileName,
+            hasProjectionConsent = false,
             bubbleVisible = false,
             facecamVisible = false,
         )
 
-        // 3. Shut down all other services (if WAV RecorderService is busy, it will save then clear notifs)
+        // 4. Shut down all other services (if WAV RecorderService is busy, it saves then clears notifs)
         val wavBusy = RecorderService.state.value.isBusy
         if (!fromOtherService) {
             AppShutdownController.shutdownOtherServices(
@@ -357,12 +604,12 @@ class GameRecordService : Service() {
             )
         }
 
-        // 4. Turn off Bluetooth SCO and restore MODE_NORMAL (unless WAV service is still finalizing)
+        // 5. Turn off Bluetooth SCO and restore MODE_NORMAL (unless WAV service is still finalizing)
         if (!wavBusy) {
             AppShutdownController.releaseScoAndRestoreNormal(applicationContext)
         }
 
-        // 5. Clear notifications and stop this service
+        // 6. Clear notifications and stop this service
         requestTileRefresh()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (!wavBusy) {
@@ -371,41 +618,67 @@ class GameRecordService : Service() {
         stopSelf()
     }
 
-    private fun stopRecordingAndSave(autoSavedStorage: Boolean) {
-        if (!_state.value.isActive) return
+    private fun stopRecordingAndSave(autoSavedStorage: Boolean, keepBubbleVisible: Boolean) {
         watchdogJob?.cancel()
-        _state.value = _state.value.copy(phase = GamePhase.SAVING)
-        val savedName = engine.stopAndSave()
+        val wasActive = _state.value.isActive
+        var savedName: String? = null
+        if (wasActive) {
+            _state.value = _state.value.copy(phase = GamePhase.SAVING)
+            savedName = engine.stopAndSave()
+        }
 
-        floatingOverlay?.hide()
-        facecamOverlay?.hide()
+        val bubbleOk = if (keepBubbleVisible && Settings.canDrawOverlays(applicationContext)) {
+            floatingOverlay?.show() == true
+        } else {
+            floatingOverlay?.hide()
+            false
+        }
+        val camOk = if (keepBubbleVisible && _config.value.facecamEnabled) {
+            facecamOverlay?.show() == true
+        } else {
+            facecamOverlay?.hide()
+            false
+        }
 
         _state.value = GameRecordState(
             phase = GamePhase.IDLE,
-            lastFileName = savedName,
+            lastFileName = savedName ?: _state.value.lastFileName,
+            hasProjectionConsent = false, // Consent token consumed permanently for this recording
+            gameAudioMuted = _config.value.gameAudioMuted,
+            micMuted = _config.value.micMuted,
+            bubbleVisible = bubbleOk,
+            facecamVisible = camOk,
         )
+        pushOverlayState()
         requestTileRefresh()
 
         if (savedName != null) {
             _events.tryEmit(GameRecordEvent.VideoSaved(savedName, autoSavedStorage))
             if (autoSavedStorage) {
                 emitMessage(R.string.msg_game_autosaved_storage, savedName)
+                showToastText(getString(R.string.msg_game_autosaved_storage, savedName))
             } else {
                 emitMessage(R.string.msg_game_saved, savedName)
+                showToastText(getString(R.string.msg_game_saved, savedName))
             }
         }
-        stopForegroundAndSelf()
+
+        // Release mediaProjection foreground type now that the projection is stopped
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        if (!keepBubbleVisible) {
+            stopSelf()
+        }
     }
 
-    private fun syncOverlaysVisibility() {
+    private fun syncOverlaysVisibility(forceBubble: Boolean = false) {
         val cfg = _config.value
-        val bubbleOk = if (cfg.floatingBubbleEnabled) {
+        val bubbleOk = if (forceBubble || cfg.floatingBubbleEnabled || _state.value.isActive) {
             floatingOverlay?.show() == true
         } else {
             floatingOverlay?.hide()
             false
         }
-        val camOk = if (cfg.facecamEnabled && _state.value.isActive) {
+        val camOk = if (cfg.facecamEnabled) {
             facecamOverlay?.show() == true
         } else {
             facecamOverlay?.hide()
@@ -414,8 +687,18 @@ class GameRecordService : Service() {
         _state.value = _state.value.copy(
             bubbleVisible = bubbleOk,
             facecamVisible = camOk,
+            gameAudioMuted = cfg.gameAudioMuted,
+            micMuted = cfg.micMuted,
         )
-        floatingOverlay?.updateState(_state.value, SystemMicService.state.value.isMasterEnabled)
+        pushOverlayState()
+    }
+
+    private fun pushOverlayState() {
+        floatingOverlay?.updateState(
+            state = _state.value,
+            config = _config.value,
+            systemBtMicOn = SystemMicService.state.value.isMasterEnabled,
+        )
     }
 
     private fun startHealthWatchdog() {
@@ -426,7 +709,7 @@ class GameRecordService : Service() {
                 _health.value = snap
                 if (snap.isCriticalStorage) {
                     Log.w(TAG, "Critical low storage (${snap.formattedFreeStorage}) -> auto-saving recording")
-                    stopRecordingAndSave(autoSavedStorage = true)
+                    stopRecordingAndSave(autoSavedStorage = true, keepBubbleVisible = _state.value.bubbleVisible)
                     break
                 }
                 delay(2000L)
@@ -467,10 +750,18 @@ class GameRecordService : Service() {
             state.activeFps,
             state.activeCodec.shortLabel,
         )
-        notificationManager.notify(NOTIFICATION_ID, buildNotification(title, body, state.phase == GamePhase.PAUSED))
+        notificationManager.notify(
+            NOTIFICATION_ID,
+            buildNotification(title, body, isPaused = state.phase == GamePhase.PAUSED, isArmedOnly = false),
+        )
     }
 
-    private fun buildNotification(title: String, body: String, isPaused: Boolean): Notification {
+    private fun buildNotification(
+        title: String,
+        body: String,
+        isPaused: Boolean,
+        isArmedOnly: Boolean,
+    ): Notification {
         val openApp = PendingIntent.getActivity(
             this,
             30,
@@ -479,26 +770,7 @@ class GameRecordService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val pausePending = PendingIntent.getService(
-            this,
-            31,
-            Intent(this, GameRecordService::class.java).setAction(ACTION_PAUSE_RESUME),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val shotPending = PendingIntent.getService(
-            this,
-            32,
-            Intent(this, GameRecordService::class.java).setAction(ACTION_SCREENSHOT),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val stopPending = PendingIntent.getService(
-            this,
-            33,
-            Intent(this, GameRecordService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_game_record_tile)
             .setContentTitle(title)
             .setContentText(body)
@@ -508,14 +780,48 @@ class GameRecordService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openApp)
-            .addAction(
-                if (isPaused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
-                getString(if (isPaused) R.string.game_notif_action_resume else R.string.game_notif_action_pause),
-                pausePending,
+
+        if (isArmedOnly) {
+            val closePending = PendingIntent.getService(
+                this,
+                34,
+                Intent(this, GameRecordService::class.java).setAction(AppShutdownController.ACTION_SHUTDOWN_ALL),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            .addAction(android.R.drawable.ic_menu_camera, getString(R.string.game_notif_action_shot), shotPending)
-            .addAction(R.drawable.ic_game_record_tile, getString(R.string.game_notif_action_stop), stopPending)
-            .build()
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Close",
+                closePending,
+            )
+        } else {
+            val pausePending = PendingIntent.getService(
+                this,
+                31,
+                Intent(this, GameRecordService::class.java).setAction(ACTION_PAUSE_RESUME),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val shotPending = PendingIntent.getService(
+                this,
+                32,
+                Intent(this, GameRecordService::class.java).setAction(ACTION_SCREENSHOT),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val stopPending = PendingIntent.getService(
+                this,
+                33,
+                Intent(this, GameRecordService::class.java).setAction(ACTION_STOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder
+                .addAction(
+                    if (isPaused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
+                    getString(if (isPaused) R.string.game_notif_action_resume else R.string.game_notif_action_pause),
+                    pausePending,
+                )
+                .addAction(android.R.drawable.ic_menu_camera, getString(R.string.game_notif_action_shot), shotPending)
+                .addAction(R.drawable.ic_game_record_tile, getString(R.string.game_notif_action_stop), stopPending)
+        }
+        return builder.build()
     }
 
     private fun createNotificationChannel() {
@@ -544,6 +850,16 @@ class GameRecordService : Service() {
         }
     }
 
+    private fun showToast(resId: Int) {
+        showToastText(getString(resId))
+    }
+
+    private fun showToastText(text: String) {
+        mainHandler.post {
+            runCatching { Toast.makeText(applicationContext, text, Toast.LENGTH_SHORT).show() }
+        }
+    }
+
     private fun formatClock(ms: Long): String {
         val sec = (ms / 1000L).coerceAtLeast(0L)
         return String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L)
@@ -554,11 +870,14 @@ class GameRecordService : Service() {
         private const val CHANNEL_ID = "game_record_channel"
         private const val NOTIFICATION_ID = 4301
 
+        const val ACTION_ARM = "com.example.action.GAME_RECORD_ARM"
         const val ACTION_START = "com.example.action.GAME_RECORD_START"
         const val ACTION_STOP = "com.example.action.GAME_RECORD_STOP"
         const val ACTION_PAUSE_RESUME = "com.example.action.GAME_RECORD_PAUSE_RESUME"
         const val ACTION_TOGGLE_MIC = "com.example.action.GAME_RECORD_TOGGLE_MIC"
+        const val ACTION_TOGGLE_GAME_SOUND = "com.example.action.GAME_RECORD_TOGGLE_GAME_SOUND"
         const val ACTION_SCREENSHOT = "com.example.action.GAME_RECORD_SCREENSHOT"
+        const val ACTION_FACECAM_PERM_GRANTED = "com.example.action.GAME_FACECAM_PERM_GRANTED"
         const val ACTION_UPDATE_CONFIG = "com.example.action.GAME_RECORD_UPDATE_CONFIG"
         const val ACTION_SHOW_BUBBLE_ONLY = "com.example.action.GAME_SHOW_BUBBLE"
         const val ACTION_HIDE_BUBBLE_ONLY = "com.example.action.GAME_HIDE_BUBBLE"
@@ -566,6 +885,7 @@ class GameRecordService : Service() {
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val EXTRA_PRESET_LABEL = "extra_preset_label"
+        const val EXTRA_OPEN_LIBRARY_TAB = "extra_open_library_tab"
 
         private val _state = MutableStateFlow(GameRecordState())
         val state: StateFlow<GameRecordState> = _state.asStateFlow()
@@ -581,13 +901,30 @@ class GameRecordService : Service() {
 
         fun updateConfig(context: Context, newConfig: GameRecordConfig) {
             _config.value = newConfig
-            if (_state.value.isActive) {
+            if (_state.value.isActive || _state.value.bubbleVisible || _state.value.hasProjectionConsent) {
                 runCatching {
                     context.startService(
                         Intent(context, GameRecordService::class.java).setAction(ACTION_UPDATE_CONFIG),
                     )
                 }
             }
+        }
+
+        fun armFloatingControl(
+            context: Context,
+            resultCode: Int,
+            resultData: Intent,
+            presetLabel: String? = null,
+        ) {
+            val intent = Intent(context, GameRecordService::class.java).apply {
+                action = ACTION_ARM
+                putExtra(EXTRA_RESULT_CODE, resultCode)
+                putExtra(EXTRA_RESULT_DATA, resultData)
+                if (!presetLabel.isNullOrBlank()) {
+                    putExtra(EXTRA_PRESET_LABEL, presetLabel)
+                }
+            }
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun startRecording(
@@ -605,6 +942,14 @@ class GameRecordService : Service() {
                 }
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun enableFacecamAfterPermission(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, GameRecordService::class.java).setAction(ACTION_FACECAM_PERM_GRANTED),
+                )
+            }
         }
 
         fun stopRecording(context: Context) {
@@ -632,7 +977,7 @@ class GameRecordService : Service() {
         }
 
         fun showFloatingBubble(context: Context) {
-            if (!android.provider.Settings.canDrawOverlays(context)) return
+            if (!Settings.canDrawOverlays(context)) return
             runCatching {
                 context.startService(
                     Intent(context, GameRecordService::class.java).setAction(ACTION_SHOW_BUBBLE_ONLY),

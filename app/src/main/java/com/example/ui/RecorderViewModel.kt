@@ -291,6 +291,7 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
                 codec = VideoCodecType.fromName(loadedPrefs.gameCodecName),
                 bitrateMbps = loadedPrefs.gameBitrateMbps,
                 gameAudioVolume = loadedPrefs.gameAudioVolume,
+                gameAudioMuted = loadedPrefs.gameAudioMuted,
                 micVolume = loadedPrefs.gameMicVolume,
                 noiseSuppression = loadedPrefs.gameNoiseSuppression,
                 micGain = loadedPrefs.gameMicGain,
@@ -604,8 +605,14 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         val activePresetName = current.preferences.gamePresets
             .firstOrNull { it.id == current.gameConfig.activePresetId }
             ?.gameName
-        // Always launch GameRecordActivity so a fresh MediaProjection consent prompt is shown every session
-        GameRecordActivity.launch(appContext, presetLabel = activePresetName)
+        // Always request fresh single-use MediaProjection consent, arm the floating toggle button,
+        // minimize the app, and wait for the user to tap Record on the floating button.
+        GameRecordActivity.launch(
+            context = appContext,
+            presetLabel = activePresetName,
+            autoStart = false,
+            minimizeApp = true,
+        )
     }
 
     fun toggleGamePauseResume() {

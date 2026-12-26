@@ -48,6 +48,7 @@ data class UserPreferences(
     val gameCodecName: String = "H264",
     val gameBitrateMbps: Int = 24,
     val gameAudioVolume: Float = 0.85f,
+    val gameAudioMuted: Boolean = false,
     val gameMicVolume: Float = 1.0f,
     val gameNoiseSuppression: Boolean = true,
     val gameMicGain: Float = 1.2f,
@@ -83,6 +84,7 @@ class UserPreferencesRepository(private val context: Context) {
         val GAME_CODEC = stringPreferencesKey("game_codec")
         val GAME_BITRATE_MBPS = intPreferencesKey("game_bitrate_mbps")
         val GAME_AUDIO_VOL = androidx.datastore.preferences.core.floatPreferencesKey("game_audio_vol")
+        val GAME_AUDIO_MUTED = booleanPreferencesKey("game_audio_muted")
         val GAME_MIC_VOL = androidx.datastore.preferences.core.floatPreferencesKey("game_mic_vol")
         val GAME_NS = booleanPreferencesKey("game_noise_suppression")
         val GAME_MIC_GAIN = androidx.datastore.preferences.core.floatPreferencesKey("game_mic_gain")
@@ -129,6 +131,7 @@ class UserPreferencesRepository(private val context: Context) {
                 gameCodecName = prefs[Keys.GAME_CODEC] ?: "H264",
                 gameBitrateMbps = (prefs[Keys.GAME_BITRATE_MBPS] ?: 24).coerceIn(4, 100),
                 gameAudioVolume = (prefs[Keys.GAME_AUDIO_VOL] ?: 0.85f).coerceIn(0f, 1.5f),
+                gameAudioMuted = prefs[Keys.GAME_AUDIO_MUTED] ?: false,
                 gameMicVolume = (prefs[Keys.GAME_MIC_VOL] ?: 1.0f).coerceIn(0f, 1.5f),
                 gameNoiseSuppression = prefs[Keys.GAME_NS] ?: true,
                 gameMicGain = (prefs[Keys.GAME_MIC_GAIN] ?: 1.2f).coerceIn(0.5f, 3.0f),
@@ -204,6 +207,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.GAME_CODEC] = config.codec.name
             prefs[Keys.GAME_BITRATE_MBPS] = config.bitrateMbps.coerceIn(4, 100)
             prefs[Keys.GAME_AUDIO_VOL] = config.gameAudioVolume.coerceIn(0f, 1.5f)
+            prefs[Keys.GAME_AUDIO_MUTED] = config.gameAudioMuted
             prefs[Keys.GAME_MIC_VOL] = config.micVolume.coerceIn(0f, 1.5f)
             prefs[Keys.GAME_NS] = config.noiseSuppression
             prefs[Keys.GAME_MIC_GAIN] = config.micGain.coerceIn(0.5f, 3.0f)
