@@ -27,6 +27,7 @@ class BtMicTileService : TileService() {
             refreshTile()
             return
         }
+        AppShutdownController.clearClosedFlag(applicationContext)
         SystemMicService.toggle(applicationContext)
         refreshTile()
     }

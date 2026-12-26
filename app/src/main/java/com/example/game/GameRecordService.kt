@@ -20,6 +20,9 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.audio.BluetoothAudioHelper
+import com.example.service.AppShutdownController
+import com.example.service.RecorderService
+import com.example.service.SystemMicService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -83,7 +86,7 @@ class GameRecordService : Service() {
                     gameAudioCaptured = gameCaptured,
                 )
                 _state.value = updated
-                floatingOverlay?.updateState(updated)
+                floatingOverlay?.updateState(updated, SystemMicService.state.value.isMasterEnabled)
                 val sec = elapsedMs / 1000L
                 if (sec != lastNotifUpdateSec) {
                     lastNotifUpdateSec = sec
@@ -101,14 +104,22 @@ class GameRecordService : Service() {
                 if (_state.value.isActive) {
                     stopRecordingAndSave(autoSavedStorage = false)
                 } else {
+                    AppShutdownController.clearClosedFlag(applicationContext)
                     GameRecordActivity.launch(applicationContext)
                 }
             },
             onTogglePause = { togglePauseResume() },
-            onToggleMic = { toggleMicMute() },
+            onToggleMic = { toggleMicFromBubbleOrControl() },
             onScreenshot = { takeScreenshot() },
+            onCloseAll = { performFullShutdown(fromOtherService = false) },
         )
         facecamOverlay = FacecamOverlay(applicationContext)
+
+        serviceScope.launch {
+            SystemMicService.state.collect { sysState ->
+                floatingOverlay?.updateState(_state.value, sysState.isMasterEnabled)
+            }
+        }
 
         setupBluetoothHotSwap()
         bluetoothHelper.startMonitoring()
@@ -146,6 +157,7 @@ class GameRecordService : Service() {
 
             ACTION_SHOW_BUBBLE_ONLY -> {
                 val shown = floatingOverlay?.show() == true
+                floatingOverlay?.updateState(_state.value, SystemMicService.state.value.isMasterEnabled)
                 _state.value = _state.value.copy(bubbleVisible = shown)
                 if (!_state.value.isActive && !shown) stopSelf()
             }
@@ -156,9 +168,20 @@ class GameRecordService : Service() {
                 if (!_state.value.isActive) stopSelf()
             }
 
+            AppShutdownController.ACTION_SHUTDOWN_ALL -> {
+                val fromOther = intent.getBooleanExtra(AppShutdownController.EXTRA_FROM_SHUTDOWN, false)
+                performFullShutdown(fromOtherService = fromOther)
+            }
+
             else -> Unit
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i(TAG, "App swiped from Recents -> saving active recording and shutting down all services")
+        performFullShutdown(fromOtherService = false)
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -273,21 +296,79 @@ class GameRecordService : Service() {
         }
     }
 
+    private fun toggleMicFromBubbleOrControl() {
+        if (_state.value.isActive) {
+            toggleMicMute()
+        } else {
+            AppShutdownController.clearClosedFlag(applicationContext)
+            SystemMicService.toggle(applicationContext)
+        }
+    }
+
     private fun toggleMicMute() {
         val nextMuted = !_config.value.micMuted
         _config.value = _config.value.copy(micMuted = nextMuted)
         engine.setMicMuted(nextMuted)
         val updated = _state.value.copy(micMuted = nextMuted)
         _state.value = updated
-        floatingOverlay?.updateState(updated)
+        floatingOverlay?.updateState(updated, SystemMicService.state.value.isMasterEnabled)
     }
 
     private fun takeScreenshot() {
+        if (!_state.value.isActive) return
         engine.captureScreenshot { ok ->
             emitMessage(
                 if (ok) R.string.msg_game_screenshot_saved else R.string.msg_game_screenshot_failed,
             )
         }
+    }
+
+    private fun performFullShutdown(fromOtherService: Boolean) {
+        AppShutdownController.setClosedByUser(applicationContext, true)
+        watchdogJob?.cancel()
+
+        // 1. Save active MP4 recording first before removing notifications or stopping services
+        var savedName: String? = null
+        if (_state.value.isActive) {
+            _state.value = _state.value.copy(phase = GamePhase.SAVING)
+            savedName = engine.stopAndSave()
+            if (savedName != null) {
+                _events.tryEmit(GameRecordEvent.VideoSaved(savedName, false))
+                emitMessage(R.string.msg_game_saved, savedName)
+            }
+        }
+
+        // 2. Remove floating bubble and facecam overlay immediately
+        floatingOverlay?.hide()
+        facecamOverlay?.hide()
+        _state.value = GameRecordState(
+            phase = GamePhase.IDLE,
+            lastFileName = savedName ?: _state.value.lastFileName,
+            bubbleVisible = false,
+            facecamVisible = false,
+        )
+
+        // 3. Shut down all other services (if WAV RecorderService is busy, it will save then clear notifs)
+        val wavBusy = RecorderService.state.value.isBusy
+        if (!fromOtherService) {
+            AppShutdownController.shutdownOtherServices(
+                applicationContext,
+                excluding = AppShutdownController.SERVICE_GAME,
+            )
+        }
+
+        // 4. Turn off Bluetooth SCO and restore MODE_NORMAL (unless WAV service is still finalizing)
+        if (!wavBusy) {
+            AppShutdownController.releaseScoAndRestoreNormal(applicationContext)
+        }
+
+        // 5. Clear notifications and stop this service
+        requestTileRefresh()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        if (!wavBusy) {
+            AppShutdownController.cancelAllNotifications(applicationContext)
+        }
+        stopSelf()
     }
 
     private fun stopRecordingAndSave(autoSavedStorage: Boolean) {
@@ -334,7 +415,7 @@ class GameRecordService : Service() {
             bubbleVisible = bubbleOk,
             facecamVisible = camOk,
         )
-        floatingOverlay?.updateState(_state.value)
+        floatingOverlay?.updateState(_state.value, SystemMicService.state.value.isMasterEnabled)
     }
 
     private fun startHealthWatchdog() {
@@ -547,6 +628,23 @@ class GameRecordService : Service() {
         fun requestScreenshot(context: Context) {
             runCatching {
                 context.startService(Intent(context, GameRecordService::class.java).setAction(ACTION_SCREENSHOT))
+            }
+        }
+
+        fun showFloatingBubble(context: Context) {
+            if (!android.provider.Settings.canDrawOverlays(context)) return
+            runCatching {
+                context.startService(
+                    Intent(context, GameRecordService::class.java).setAction(ACTION_SHOW_BUBBLE_ONLY),
+                )
+            }
+        }
+
+        fun hideFloatingBubble(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, GameRecordService::class.java).setAction(ACTION_HIDE_BUBBLE_ONLY),
+                )
             }
         }
 

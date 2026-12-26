@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.example.service.AppShutdownController
 import com.example.service.VoiceSessionService
 import com.example.ui.BtMicRecorderApp
 import com.example.ui.theme.BtMicRecorderTheme
@@ -18,6 +19,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppShutdownController.clearClosedFlag(applicationContext)
         if (intent?.getBooleanExtra(VoiceSessionService.EXTRA_OPEN_VOICE_TAB, false) == true) {
             openVoiceTabSignal += 1
         }
@@ -32,6 +34,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        AppShutdownController.clearClosedFlag(applicationContext)
         if (intent.getBooleanExtra(VoiceSessionService.EXTRA_OPEN_VOICE_TAB, false)) {
             openVoiceTabSignal += 1
         }

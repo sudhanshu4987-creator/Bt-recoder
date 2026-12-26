@@ -13,10 +13,12 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -24,11 +26,14 @@ import android.widget.TextView
 import com.example.R
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * Real SYSTEM_ALERT_WINDOW draggable floating control bubble:
- * - Collapsed: compact dark neon-green pill showing live timer & recording status dot.
- * - Expanded: Start/Stop, Pause/Resume, Mic ON/OFF, Screenshot, and Collapse buttons.
+ * - Collapsed: compact dark neon-green pill showing live timer & status dot.
+ * - Expanded: Record Start/Stop, Pause/Resume, Mic ON/OFF, Screenshot, and ✕ Close All button.
+ * - While dragging, displays a circular ✕ target at the bottom center of the screen;
+ *   dropping the bubble onto that target invokes [onCloseAll].
  * - Smoothly snaps to nearest left/right screen edge after dragging.
  * - Smoothly fades to low alpha (0.40f) after 3 seconds of idle.
  */
@@ -38,6 +43,7 @@ class FloatingControlOverlay(
     private val onTogglePause: () -> Unit,
     private val onToggleMic: () -> Unit,
     private val onScreenshot: () -> Unit,
+    private val onCloseAll: () -> Unit,
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
@@ -51,14 +57,20 @@ class FloatingControlOverlay(
     private var btnStartStop: ImageButton? = null
     private var btnPause: ImageButton? = null
     private var btnMic: ImageButton? = null
+    private var dismissTargetView: FrameLayout? = null
+    private var dismissTargetBg: GradientDrawable? = null
+    private var isDismissTargetShown = false
+    private var isHoveringDismissTarget = false
+
     private var expanded = false
     private var isShown = false
+    private var isClosing = false
     private var isRecordingNow = false
     private var isPausedNow = false
-    private var isMicMutedNow = false
+    private var isMicActiveNow = false
 
     private val idleFadeRunnable = Runnable {
-        if (!expanded) {
+        if (!expanded && isShown) {
             rootView?.animate()?.alpha(IDLE_ALPHA)?.setDuration(280L)?.start()
         }
     }
@@ -66,14 +78,10 @@ class FloatingControlOverlay(
     fun show(): Boolean {
         if (isShown) return true
         if (!Settings.canDrawOverlays(context)) return false
+        isClosing = false
 
         val density = context.resources.displayMetrics.density
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
+        val type = overlayWindowType()
 
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -92,12 +100,7 @@ class FloatingControlOverlay(
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 999f
-                setColor(Color.parseColor("#E6101518"))
-                setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#FF00E676"))
-            }
+            background = buildPillBackground(density, danger = false)
             setPadding(
                 (10 * density).toInt(),
                 (6 * density).toInt(),
@@ -138,7 +141,7 @@ class FloatingControlOverlay(
         }
         collapsedPill = pill
 
-        // Expanded action buttons
+        // Expanded action buttons: Record Start/Stop, Pause/Resume, Mic ON/OFF, Screenshot, ✕ Close All
         val actions = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -148,8 +151,9 @@ class FloatingControlOverlay(
 
         val startStopBtn = makeActionIcon(
             resId = R.drawable.ic_game_record_tile,
-            tintHex = "#FFFF4D5A",
-            contentDesc = "Start or Stop",
+            tintHex = "#FF00E676",
+            bgHex = "#22FFFFFF",
+            contentDesc = "Record Start or Stop",
             density = density,
         ) {
             wakeFromIdle()
@@ -161,6 +165,7 @@ class FloatingControlOverlay(
         val pauseBtn = makeActionIcon(
             resId = android.R.drawable.ic_media_pause,
             tintHex = "#FFFFFFFF",
+            bgHex = "#22FFFFFF",
             contentDesc = "Pause or Resume",
             density = density,
         ) {
@@ -172,7 +177,8 @@ class FloatingControlOverlay(
         val micBtn = makeActionIcon(
             resId = R.drawable.ic_mic_tile,
             tintHex = "#FF00E676",
-            contentDesc = "Toggle Mic",
+            bgHex = "#22FFFFFF",
+            contentDesc = "Toggle Mic ON/OFF",
             density = density,
         ) {
             wakeFromIdle()
@@ -183,6 +189,7 @@ class FloatingControlOverlay(
         val shotBtn = makeActionIcon(
             resId = android.R.drawable.ic_menu_camera,
             tintHex = "#FF64D2FF",
+            bgHex = "#22FFFFFF",
             contentDesc = "Screenshot",
             density = density,
         ) {
@@ -191,20 +198,21 @@ class FloatingControlOverlay(
             collapse()
         }
 
-        val closeBtn = makeActionIcon(
+        val closeAllBtn = makeActionIcon(
             resId = android.R.drawable.ic_menu_close_clear_cancel,
-            tintHex = "#FF9CA3AF",
-            contentDesc = "Collapse",
+            tintHex = "#FFFF4D5A",
+            bgHex = "#33FF4D5A",
+            contentDesc = "Close bubble and stop all services",
             density = density,
         ) {
-            collapse()
+            triggerCloseAll()
         }
 
         actions.addView(startStopBtn)
         actions.addView(pauseBtn)
         actions.addView(micBtn)
         actions.addView(shotBtn)
-        actions.addView(closeBtn)
+        actions.addView(closeAllBtn)
         expandedPanel = actions
 
         container.addView(pill)
@@ -221,12 +229,12 @@ class FloatingControlOverlay(
         }.getOrDefault(false)
     }
 
-    fun updateState(state: GameRecordState) {
+    fun updateState(state: GameRecordState, systemMicOn: Boolean = false) {
         handler.post {
             if (!isShown) return@post
             isRecordingNow = state.phase == GamePhase.RECORDING || state.phase == GamePhase.PREPARING
             isPausedNow = state.phase == GamePhase.PAUSED
-            isMicMutedNow = state.micMuted
+            isMicActiveNow = if (state.isActive) !state.micMuted else systemMicOn
             timerText?.text = formatElapsed(state.elapsedMillis)
             updateAppearance()
         }
@@ -234,12 +242,24 @@ class FloatingControlOverlay(
 
     fun hide() {
         handler.removeCallbacks(idleFadeRunnable)
-        val v = rootView ?: return
-        runCatching { windowManager.removeView(v) }
+        hideDismissTarget(immediate = true)
+        val v = rootView
         rootView = null
         params = null
         isShown = false
         expanded = false
+        isHoveringDismissTarget = false
+        if (v != null) {
+            runCatching { v.animate().cancel() }
+            runCatching { windowManager.removeView(v) }
+        }
+    }
+
+    private fun triggerCloseAll() {
+        if (isClosing) return
+        isClosing = true
+        hide()
+        onCloseAll()
     }
 
     private fun updateAppearance() {
@@ -247,23 +267,26 @@ class FloatingControlOverlay(
         when {
             isRecordingNow -> dotDrawable?.setColor(Color.parseColor("#FFFF4D5A"))
             isPausedNow -> dotDrawable?.setColor(Color.parseColor("#FFFFB020"))
-            else -> dotDrawable?.setColor(Color.parseColor("#FF00E676"))
+            isMicActiveNow -> dotDrawable?.setColor(Color.parseColor("#FF00E676"))
+            else -> dotDrawable?.setColor(Color.parseColor("#FF9CA3AF"))
         }
 
         btnStartStop?.setColorFilter(
             if (isRecordingNow || isPausedNow) Color.parseColor("#FFFF4D5A") else Color.parseColor("#FF00E676"),
         )
+        btnPause?.visibility = if (isRecordingNow || isPausedNow) View.VISIBLE else View.GONE
         btnPause?.setImageResource(
             if (isPausedNow) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
         )
         btnMic?.setColorFilter(
-            if (isMicMutedNow) Color.parseColor("#FFFF4D5A") else Color.parseColor("#FF00E676"),
+            if (isMicActiveNow) Color.parseColor("#FF00E676") else Color.parseColor("#FFFF4D5A"),
         )
     }
 
     private fun expand() {
         expanded = true
         wakeFromIdle()
+        updateAppearance()
         expandedPanel?.visibility = View.VISIBLE
         snapToEdgeIfOutOfBounds()
     }
@@ -283,9 +306,133 @@ class FloatingControlOverlay(
 
     private fun scheduleIdleFade() {
         handler.removeCallbacks(idleFadeRunnable)
-        if (!expanded) {
+        if (!expanded && isShown) {
             handler.postDelayed(idleFadeRunnable, IDLE_FADE_DELAY_MS)
         }
+    }
+
+    private fun showDismissTarget() {
+        if (isDismissTargetShown) return
+        if (!Settings.canDrawOverlays(context)) return
+
+        val density = context.resources.displayMetrics.density
+        val sizePx = (DISMISS_TARGET_SIZE_DP * density).toInt()
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#D9181C20"))
+            setStroke((2 * density).toInt().coerceAtLeast(2), Color.parseColor("#FFFF4D5A"))
+        }
+        dismissTargetBg = bg
+
+        val icon = ImageView(context).apply {
+            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = (16 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+
+        val target = FrameLayout(context).apply {
+            background = bg
+            elevation = 10 * density
+            alpha = 0f
+            scaleX = 0.72f
+            scaleY = 0.72f
+            addView(
+                icon,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+
+        val lp = WindowManager.LayoutParams(
+            sizePx,
+            sizePx,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (DISMISS_TARGET_BOTTOM_MARGIN_DP * density).toInt()
+        }
+
+        val added = runCatching {
+            windowManager.addView(target, lp)
+            true
+        }.getOrDefault(false)
+
+        if (added) {
+            dismissTargetView = target
+            isDismissTargetShown = true
+            isHoveringDismissTarget = false
+            target.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(160L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+    }
+
+    private fun updateDismissHover(hovering: Boolean, bubbleView: View) {
+        if (hovering == isHoveringDismissTarget) return
+        isHoveringDismissTarget = hovering
+        val density = context.resources.displayMetrics.density
+
+        if (hovering) {
+            bubbleView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            dismissTargetBg?.setColor(Color.parseColor("#F0FF4D5A"))
+            dismissTargetView?.animate()?.scaleX(1.22f)?.scaleY(1.22f)?.setDuration(120L)?.start()
+            rootView?.background = buildPillBackground(density, danger = true)
+        } else {
+            dismissTargetBg?.setColor(Color.parseColor("#D9181C20"))
+            dismissTargetView?.animate()?.scaleX(1.0f)?.scaleY(1.0f)?.setDuration(120L)?.start()
+            rootView?.background = buildPillBackground(density, danger = false)
+        }
+    }
+
+    private fun hideDismissTarget(immediate: Boolean = false) {
+        val target = dismissTargetView ?: return
+        dismissTargetView = null
+        dismissTargetBg = null
+        isDismissTargetShown = false
+        isHoveringDismissTarget = false
+        val density = context.resources.displayMetrics.density
+        rootView?.background = buildPillBackground(density, danger = false)
+
+        if (immediate) {
+            runCatching { target.animate().cancel() }
+            runCatching { windowManager.removeView(target) }
+        } else {
+            target.animate()
+                .alpha(0f)
+                .scaleX(0.7f)
+                .scaleY(0.7f)
+                .setDuration(140L)
+                .withEndAction {
+                    runCatching { windowManager.removeView(target) }
+                }
+                .start()
+        }
+    }
+
+    private fun isInsideDismissZone(rawX: Float, rawY: Float, bubbleView: View, lp: WindowManager.LayoutParams): Boolean {
+        val dm = context.resources.displayMetrics
+        val density = dm.density
+        val targetCenterX = dm.widthPixels / 2f
+        val targetCenterY = dm.heightPixels - ((DISMISS_TARGET_BOTTOM_MARGIN_DP + DISMISS_TARGET_SIZE_DP / 2f) * density)
+        val hitRadius = DISMISS_HIT_RADIUS_DP * density
+
+        val touchDist = hypot(rawX - targetCenterX, rawY - targetCenterY)
+        val bubbleCenterX = lp.x + bubbleView.width / 2f
+        val bubbleCenterY = lp.y + bubbleView.height / 2f
+        val bubbleDist = hypot(bubbleCenterX - targetCenterX, bubbleCenterY - targetCenterY)
+        return touchDist <= hitRadius || bubbleDist <= hitRadius
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -312,20 +459,38 @@ class FloatingControlOverlay(
                     val dx = (event.rawX - initialTouchX).toInt()
                     val dy = (event.rawY - initialTouchY).toInt()
                     if (abs(dx) > 10 || abs(dy) > 10) {
-                        moved = true
+                        if (!moved) {
+                            moved = true
+                            showDismissTarget()
+                        }
                     }
                     lp.x = initialX + dx
                     lp.y = initialY + dy
                     runCatching { windowManager.updateViewLayout(view, lp) }
+                    if (moved) {
+                        val hovering = isInsideDismissZone(event.rawX, event.rawY, view, lp)
+                        updateDismissHover(hovering, view)
+                    }
                     true
                 }
 
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL,
+                -> {
                     if (!moved) {
-                        if (expanded) collapse() else expand()
+                        if (event.actionMasked == MotionEvent.ACTION_UP) {
+                            if (expanded) collapse() else expand()
+                        }
                     } else {
-                        snapToEdge()
-                        scheduleIdleFade()
+                        val shouldClose = event.actionMasked == MotionEvent.ACTION_UP &&
+                            isInsideDismissZone(event.rawX, event.rawY, view, lp)
+                        if (shouldClose) {
+                            triggerCloseAll()
+                        } else {
+                            hideDismissTarget()
+                            snapToEdge()
+                            scheduleIdleFade()
+                        }
                     }
                     true
                 }
@@ -365,6 +530,7 @@ class FloatingControlOverlay(
             duration = 200L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
+                if (!isShown) return@addUpdateListener
                 lp.x = anim.animatedValue as Int
                 runCatching { windowManager.updateViewLayout(v, lp) }
             }
@@ -372,27 +538,47 @@ class FloatingControlOverlay(
         }
     }
 
+    private fun buildPillBackground(density: Float, danger: Boolean): GradientDrawable {
+        val strokeHex = if (danger) "#FFFF4D5A" else "#FF00E676"
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 999f
+            setColor(Color.parseColor("#E6101518"))
+            setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor(strokeHex))
+        }
+    }
+
     private fun makeActionIcon(
         resId: Int,
         tintHex: String,
+        bgHex: String,
         contentDesc: String,
         density: Float,
         onClick: () -> Unit,
     ): ImageButton {
-        val size = (38 * density).toInt()
+        val size = (40 * density).toInt()
         return ImageButton(context).apply {
             layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                marginStart = (2 * density).toInt()
+                marginStart = (3 * density).toInt()
             }
             setImageResource(resId)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setColorFilter(Color.parseColor(tintHex))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#22FFFFFF"))
+                setColor(Color.parseColor(bgHex))
             }
             contentDescription = contentDesc
             setOnClickListener { onClick() }
+        }
+    }
+
+    private fun overlayWindowType(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
         }
     }
 
@@ -406,5 +592,8 @@ class FloatingControlOverlay(
     companion object {
         private const val IDLE_FADE_DELAY_MS = 3000L
         private const val IDLE_ALPHA = 0.40f
+        private const val DISMISS_TARGET_SIZE_DP = 62f
+        private const val DISMISS_TARGET_BOTTOM_MARGIN_DP = 44f
+        private const val DISMISS_HIT_RADIUS_DP = 76f
     }
 }

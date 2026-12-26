@@ -51,7 +51,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.audio.RecordingItem
+import com.example.game.GameRecordService
 import com.example.game.VideoRecordingItem
+import com.example.service.AppShutdownController
 import com.example.ui.components.EarbudPickerBottomSheet
 import com.example.ui.components.IosAlertDialog
 import com.example.ui.components.IosFrostedBottomTabBar
@@ -87,11 +89,27 @@ fun BtMicRecorderApp(
     var showPermissionsSettingsDialog by remember { mutableStateOf(false) }
     var permissionRequestCount by rememberSaveable { mutableStateOf(0) }
     var pendingEnableFacecam by remember { mutableStateOf(false) }
+    var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+    var pendingOverlayFeature by rememberSaveable { mutableStateOf<String?>(null) }
+    var didAutoShowBubble by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(openVoiceTabSignal) {
         if (openVoiceTabSignal > 0) {
             selectedTab = AppTab.VOICE
+        }
+    }
+
+    LaunchedEffect(uiState.preferencesLoaded, uiState.preferences.onboardingCompleted) {
+        if (uiState.preferencesLoaded &&
+            uiState.preferences.onboardingCompleted &&
+            !didAutoShowBubble &&
+            uiState.preferences.gameFloatingBubble &&
+            Settings.canDrawOverlays(context) &&
+            !AppShutdownController.isClosedByUser(context)
+        ) {
+            didAutoShowBubble = true
+            GameRecordService.showFloatingBubble(context)
         }
     }
 
@@ -110,7 +128,8 @@ fun BtMicRecorderApp(
         if (granted && pendingEnableFacecam) {
             pendingEnableFacecam = false
             if (!Settings.canDrawOverlays(context)) {
-                openOverlaySettings()
+                pendingOverlayFeature = "facecam"
+                showOverlayPermissionDialog = true
             } else {
                 viewModel.updateGameConfig { it.copy(facecamEnabled = true) }
             }
@@ -139,6 +158,21 @@ fun BtMicRecorderApp(
                 viewModel.refreshSystemStatus()
                 viewModel.refreshRecordings()
                 viewModel.refreshVideos()
+                val pending = pendingOverlayFeature
+                if (pending != null && Settings.canDrawOverlays(context)) {
+                    pendingOverlayFeature = null
+                    when (pending) {
+                        "bubble" -> {
+                            AppShutdownController.clearClosedFlag(context)
+                            viewModel.updateGameConfig { it.copy(floatingBubbleEnabled = true) }
+                            GameRecordService.showFloatingBubble(context)
+                        }
+                        "facecam" -> {
+                            viewModel.updateGameConfig { it.copy(facecamEnabled = true) }
+                        }
+                        else -> Unit
+                    }
+                }
             } else if (event == Lifecycle.Event.ON_STOP) {
                 viewModel.stopPlayback()
                 viewModel.stopMicTest()
@@ -304,9 +338,16 @@ fun BtMicRecorderApp(
                     onDeleteGamePreset = viewModel::deleteGamePreset,
                     onToggleFloatingBubble = { enable ->
                         if (enable && !Settings.canDrawOverlays(context)) {
-                            openOverlaySettings()
+                            pendingOverlayFeature = "bubble"
+                            showOverlayPermissionDialog = true
                         } else {
                             viewModel.updateGameConfig { it.copy(floatingBubbleEnabled = enable) }
+                            if (enable) {
+                                AppShutdownController.clearClosedFlag(context)
+                                GameRecordService.showFloatingBubble(context)
+                            } else {
+                                GameRecordService.hideFloatingBubble(context)
+                            }
                         }
                     },
                     onToggleFacecam = { enable ->
@@ -316,7 +357,8 @@ fun BtMicRecorderApp(
                             pendingEnableFacecam = true
                             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         } else if (!Settings.canDrawOverlays(context)) {
-                            openOverlaySettings()
+                            pendingOverlayFeature = "facecam"
+                            showOverlayPermissionDialog = true
                         } else {
                             viewModel.updateGameConfig { it.copy(facecamEnabled = true) }
                         }
@@ -490,6 +532,24 @@ fun BtMicRecorderApp(
                 openAppSettings()
             },
             onDismiss = { showPermissionsSettingsDialog = false },
+        )
+    }
+
+    if (showOverlayPermissionDialog) {
+        IosAlertDialog(
+            title = strings.overlayPermTitle,
+            message = strings.overlayPermBody,
+            confirmText = strings.overlayPermAllow,
+            confirmColor = ios.green,
+            dismissText = strings.overlayPermNotNow,
+            onConfirm = {
+                showOverlayPermissionDialog = false
+                openOverlaySettings()
+            },
+            onDismiss = {
+                showOverlayPermissionDialog = false
+                pendingOverlayFeature = null
+            },
         )
     }
 }

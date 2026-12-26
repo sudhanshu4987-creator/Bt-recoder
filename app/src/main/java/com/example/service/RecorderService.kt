@@ -90,6 +90,7 @@ class RecorderService : Service() {
     private var recordingJob: Job? = null
     private val shouldKeepRecording = AtomicBoolean(false)
     private val disconnectedMidRecording = AtomicBoolean(false)
+    private val pendingFullShutdown = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -112,9 +113,20 @@ class RecorderService : Service() {
                 handleStopRecording()
             }
 
+            AppShutdownController.ACTION_SHUTDOWN_ALL -> {
+                val fromOther = intent.getBooleanExtra(AppShutdownController.EXTRA_FROM_SHUTDOWN, false)
+                handleShutdownAll(fromOtherService = fromOther)
+            }
+
             else -> Unit
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i(TAG, "App swiped from Recents -> saving active WAV (if any) and shutting down all services")
+        handleShutdownAll(fromOtherService = false)
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -187,6 +199,27 @@ class RecorderService : Service() {
         shouldKeepRecording.set(false)
         if (recordingJob == null || recordingJob?.isActive == false) {
             stopForegroundAndSelf()
+        }
+    }
+
+    private fun handleShutdownAll(fromOtherService: Boolean) {
+        AppShutdownController.setClosedByUser(applicationContext, true)
+        if (!fromOtherService) {
+            AppShutdownController.shutdownOtherServices(
+                applicationContext,
+                excluding = AppShutdownController.SERVICE_RECORDER,
+            )
+        }
+        if (recordingJob?.isActive == true) {
+            // Let runRecordingSession's finally block finalize & publish the WAV first,
+            // then release SCO and cancel all notifications.
+            pendingFullShutdown.set(true)
+            shouldKeepRecording.set(false)
+        } else {
+            AppShutdownController.releaseScoAndRestoreNormal(applicationContext)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            AppShutdownController.cancelAllNotifications(applicationContext)
+            stopSelf()
         }
     }
 
@@ -344,7 +377,14 @@ class RecorderService : Service() {
             }
 
             _state.value = RecorderServiceState()
-            stopForegroundAndSelf()
+            if (pendingFullShutdown.getAndSet(false)) {
+                AppShutdownController.releaseScoAndRestoreNormal(applicationContext)
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                AppShutdownController.cancelAllNotifications(applicationContext)
+                stopSelf()
+            } else {
+                stopForegroundAndSelf()
+            }
         }
     }
 

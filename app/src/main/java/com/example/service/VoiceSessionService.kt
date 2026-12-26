@@ -125,6 +125,15 @@ class VoiceSessionService : Service() {
         when (action) {
             ACTION_START_SESSION -> {
                 val manualTest = intent?.getBooleanExtra(EXTRA_MANUAL_START, false) == true
+                if (!manualTest && AppShutdownController.isClosedByUser(applicationContext)) {
+                    Log.i(TAG, "Ignoring auto voice session because user closed the app")
+                    cancelBackgroundPromptNotification(applicationContext)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (manualTest) {
+                    AppShutdownController.clearClosedFlag(applicationContext)
+                }
                 cancelBackgroundPromptNotification(applicationContext)
                 if (!promoteToForegroundSafe(
                         title = getString(R.string.voice_notif_title_connecting),
@@ -158,9 +167,41 @@ class VoiceSessionService : Service() {
                 )
             }
 
+            AppShutdownController.ACTION_SHUTDOWN_ALL -> {
+                val fromOther = intent?.getBooleanExtra(AppShutdownController.EXTRA_FROM_SHUTDOWN, false) == true
+                performFullShutdown(fromOtherService = fromOther)
+            }
+
             else -> Unit
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i(TAG, "App swiped from Recents -> shutting down VoiceSessionService and all services")
+        performFullShutdown(fromOtherService = false)
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun performFullShutdown(fromOtherService: Boolean) {
+        AppShutdownController.setClosedByUser(applicationContext, true)
+        cancelBackgroundPromptNotification(applicationContext)
+        if (!fromOtherService) {
+            AppShutdownController.shutdownOtherServices(
+                applicationContext,
+                excluding = AppShutdownController.SERVICE_VOICE,
+            )
+        }
+        val wavBusy = RecorderService.state.value.isBusy
+        val gameBusy = com.example.game.GameRecordService.state.value.isActive
+        stopSession(
+            nextPhase = VoiceSessionPhase.WAITING_FOR_EARBUDS,
+            forceReleaseSco = !wavBusy && !gameBusy,
+        )
+        if (!wavBusy && !gameBusy) {
+            AppShutdownController.releaseScoAndRestoreNormal(applicationContext)
+            AppShutdownController.cancelAllNotifications(applicationContext)
+        }
     }
 
     override fun onDestroy() {

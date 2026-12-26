@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.UserPreferencesRepository
+import com.example.service.AppShutdownController
 import com.example.service.SystemMicService
 import com.example.service.VoiceSessionService
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,10 @@ class BluetoothAutoReceiver : BroadcastReceiver() {
 
                 when (action) {
                     BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                        if (AppShutdownController.isClosedByUser(appContext)) {
+                            Log.i(TAG, "Ignoring ACL_CONNECTED because app was closed by user")
+                            return@launch
+                        }
                         val device = extractBluetoothDevice(intent)
                         val address = safeAddress(device)
                         val name = safeName(appContext, device)
@@ -104,6 +109,10 @@ class BluetoothAutoReceiver : BroadcastReceiver() {
                     Intent.ACTION_BOOT_COMPLETED,
                     Intent.ACTION_MY_PACKAGE_REPLACED,
                     -> {
+                        if (AppShutdownController.isClosedByUser(appContext)) {
+                            Log.i(TAG, "Ignoring boot/replace broadcast because app was closed by user")
+                            return@launch
+                        }
                         if (prefs.startOnBoot &&
                             (prefs.autoEnableOnConnect || prefs.masterMicEnabled || prefs.resumeMicOnReconnect)
                         ) {

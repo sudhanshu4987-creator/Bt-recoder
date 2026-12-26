@@ -88,6 +88,7 @@
             android:name=".game.GameRecordService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="mediaProjection|microphone" />
 
         <!-- Quick Settings Tile for Game Recording Start/Stop -->
@@ -110,6 +111,7 @@
             android:name=".service.SystemMicService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="connectedDevice" />
 
         <!-- Secondary WAV Record Mode Foreground Service -->
@@ -117,6 +119,7 @@
             android:name=".service.RecorderService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
         <!-- Connect Session Offline Voice Commands Foreground Service -->
@@ -124,6 +127,7 @@
             android:name=".service.VoiceSessionService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
         <!-- Quick Settings Tile for instant Bluetooth Mic ON/OFF toggle -->

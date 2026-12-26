@@ -90,7 +90,10 @@ class SystemMicService : Service() {
         val action = intent?.action ?: ACTION_ENABLE
 
         // Promote to foreground promptly on any startForegroundService entry
-        if (action != ACTION_DISABLE && action != ACTION_AUTO_DEVICE_DISCONNECTED) {
+        if (action != ACTION_DISABLE &&
+            action != ACTION_AUTO_DEVICE_DISCONNECTED &&
+            action != AppShutdownController.ACTION_SHUTDOWN_ALL
+        ) {
             promoteToForeground(
                 title = getString(R.string.sysmic_notif_title_connecting),
                 body = getString(R.string.sco_status_connecting),
@@ -100,6 +103,7 @@ class SystemMicService : Service() {
 
         when (action) {
             ACTION_ENABLE -> {
+                AppShutdownController.clearClosedFlag(applicationContext)
                 val explicitId = intent?.getIntExtra(EXTRA_DEVICE_ID, -1) ?: -1
                 enableSystemMic(explicitDeviceId = explicitId.takeIf { it != -1 }, persistMasterOn = true)
             }
@@ -112,11 +116,17 @@ class SystemMicService : Service() {
                 if (_state.value.isMasterEnabled) {
                     disableSystemMic(persistMasterOff = true)
                 } else {
+                    AppShutdownController.clearClosedFlag(applicationContext)
                     enableSystemMic(explicitDeviceId = null, persistMasterOn = true)
                 }
             }
 
             ACTION_AUTO_DEVICE_CONNECTED -> {
+                if (AppShutdownController.isClosedByUser(applicationContext)) {
+                    Log.i(TAG, "Ignoring auto ACL connect because user closed the app")
+                    stopForegroundAndSelf()
+                    return START_NOT_STICKY
+                }
                 val addr = intent?.getStringExtra(EXTRA_DEVICE_ADDRESS)
                 val name = intent?.getStringExtra(EXTRA_DEVICE_NAME)
                 handleAutoDeviceConnected(addr, name)
@@ -127,13 +137,29 @@ class SystemMicService : Service() {
             }
 
             ACTION_START_STANDBY -> {
+                if (AppShutdownController.isClosedByUser(applicationContext)) {
+                    Log.i(TAG, "Ignoring boot/standby start because user closed the app")
+                    stopForegroundAndSelf()
+                    return START_NOT_STICKY
+                }
                 handleBootOrStandbyStart()
+            }
+
+            AppShutdownController.ACTION_SHUTDOWN_ALL -> {
+                val fromOther = intent?.getBooleanExtra(AppShutdownController.EXTRA_FROM_SHUTDOWN, false) == true
+                performFullShutdown(fromOtherService = fromOther)
             }
 
             else -> Unit
         }
 
         return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i(TAG, "App swiped from Recents -> shutting down SystemMicService and all services")
+        performFullShutdown(fromOtherService = false)
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -158,13 +184,16 @@ class SystemMicService : Service() {
 
         bluetoothHelper.onBluetoothDeviceAdded = { addedDevice ->
             serviceScope.launch {
+                if (AppShutdownController.isClosedByUser(applicationContext)) return@launch
                 val prefs = preferencesRepo.snapshot()
                 val matchesPref = matchesPreferred(addedDevice, prefs.preferredEarbudAddress, prefs.preferredEarbudName)
                 val shouldResumeMic = matchesPref && (prefs.autoEnableOnConnect || prefs.resumeMicOnReconnect)
                 if (shouldResumeMic) {
                     Log.i(TAG, "Preferred earbuds reconnected (${addedDevice.name}) -> resuming SCO")
                     delay(450L)
-                    enableSystemMic(explicitDeviceId = addedDevice.id, persistMasterOn = true)
+                    if (!AppShutdownController.isClosedByUser(applicationContext)) {
+                        enableSystemMic(explicitDeviceId = addedDevice.id, persistMasterOn = true)
+                    }
                 }
             }
         }
@@ -266,6 +295,36 @@ class SystemMicService : Service() {
             requestTileRefresh()
             stopForegroundAndSelf()
         }
+    }
+
+    private fun performFullShutdown(fromOtherService: Boolean) {
+        AppShutdownController.setClosedByUser(applicationContext, true)
+        routingJob?.cancel()
+        if (!fromOtherService) {
+            AppShutdownController.shutdownOtherServices(
+                applicationContext,
+                excluding = AppShutdownController.SERVICE_SYSTEM_MIC,
+            )
+        }
+        val wavBusy = RecorderService.state.value.isBusy
+        val gameBusy = com.example.game.GameRecordService.state.value.isActive
+        if (!wavBusy && !gameBusy) {
+            bluetoothHelper.deactivateBluetoothSco()
+            AppShutdownController.releaseScoAndRestoreNormal(applicationContext)
+        }
+        _state.value = SystemMicState(
+            isMasterEnabled = false,
+            scoState = ScoConnectionState.DISCONNECTED,
+            activeDeviceName = null,
+            activeDeviceAddress = null,
+            isWaitingForReconnect = false,
+        )
+        requestTileRefresh()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        if (!wavBusy && !gameBusy) {
+            AppShutdownController.cancelAllNotifications(applicationContext)
+        }
+        stopSelf()
     }
 
     /**

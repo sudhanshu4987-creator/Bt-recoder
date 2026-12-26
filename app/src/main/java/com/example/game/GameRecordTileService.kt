@@ -19,6 +19,7 @@ class GameRecordTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        com.example.service.AppShutdownController.clearClosedFlag(applicationContext)
         val state = GameRecordService.state.value
         if (state.isActive) {
             GameRecordService.stopRecording(applicationContext)
